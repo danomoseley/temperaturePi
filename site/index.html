@@ -157,8 +157,9 @@
   }
 
   function plotHeight() { return window.innerWidth < 520 ? 280 : 360; }
+  function axisPx() { return Math.round(parseFloat(getComputedStyle(document.body).fontSize) * 0.9); }
   function axisFont() {
-    const px = Math.round(parseFloat(getComputedStyle(document.body).fontSize) * 0.9);
+    const px = axisPx();
     return px + 'px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
   }
 
@@ -188,7 +189,8 @@
           label: s.name, stroke: s.color || '#888', width: 2, show: !c.hidden.has(i), points: { show: false },
         }))),
         axes: [
-          axis,
+          // time axis: two lines of labels (time, then date), so size it from the font
+          Object.assign({}, axis, { size: Math.round(axisPx() * 2.6 + 16) }),
           Object.assign({}, axis, {
             label: d.label, size: 70, labelSize: 26,
             values: (u, vals) => vals.map(v => v.toFixed(d.decimals > 1 ? 2 : (Math.abs(v) < 10 && v % 1 ? 1 : 0))),
