@@ -85,7 +85,8 @@ def main():
         return
 
     import boto3
-    key = 'preview.html' if args.preview else 'index.html'
+    from export_data import s3Prefix
+    key = s3Prefix() + ('preview.html' if args.preview else 'index.html')
     boto3.client('s3').put_object(Bucket=config['s3_bucket'], Key=key, Body=page.encode(),
                                   ContentType='text/html; charset=utf-8', CacheControl='max-age=300')
     print('uploaded %s to %s' % (key, config['s3_bucket']))

@@ -213,6 +213,8 @@ config = {
     },
     's3': 's3://my.domain.com/camp',
     's3_bucket': 'my.domain.com',
+    # Folder in the bucket when several sites share one, e.g. 'quest/'. Default: bucket root.
+    's3_prefix': '',
     # PNG graphs: True = all (default), False = none, or a list to keep, e.g. for a phone widget.
     # The page from deploy_site.py draws its charts in the browser from data/*.json instead.
     'png_graphs': ['temp_daily.png', 'temp_daily_mobile.png'],

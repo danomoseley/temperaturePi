@@ -95,6 +95,16 @@ class ExportAndUploadTest(unittest.TestCase):
                          ('data/temp_day.json', 'gzip', 'max-age=60', 'application/json'))
         self.assertEqual(json.loads(gzip.decompress(kw['Body'])), {'id': 'temp'})
 
+    def test_s3_prefix(self):
+        for configured, expected in [(None, ''), ('', ''), ('quest', 'quest/'), ('/quest/', 'quest/')]:
+            support.reset_config()
+            if configured is not None:
+                support.TEST_CONFIG['s3_prefix'] = configured
+            self.assertEqual(export_data.s3Prefix(), expected)
+            s3 = mock.Mock()
+            export_data.uploadData({'charts.json': {}}, s3, 'bucket')
+            self.assertEqual(s3.put_object.call_args.kwargs['Key'], expected + 'data/charts.json')
+
     def test_upload_failure_reported(self):
         s3 = mock.Mock()
         s3.put_object.side_effect = OSError('offline')

@@ -111,13 +111,19 @@ def exportData(ranges):
     return files, errors
 
 
+def s3Prefix():
+    """Folder in the bucket for this site, e.g. 'quest/' when several sites share a bucket."""
+    prefix = config.get('s3_prefix', '').strip('/')
+    return prefix + '/' if prefix else ''
+
+
 def uploadData(files, s3_client, bucket):
     """Upload gzipped JSON with a short cache time, so CloudFront and browsers see new data."""
     errors = []
     for filename, payload in files.items():
         body = gzip.compress(json.dumps(payload, separators=(',', ':')).encode())
         try:
-            s3_client.put_object(Bucket=bucket, Key='data/%s' % filename, Body=body,
+            s3_client.put_object(Bucket=bucket, Key='%sdata/%s' % (s3Prefix(), filename), Body=body,
                                  ContentType='application/json', ContentEncoding='gzip',
                                  CacheControl='max-age=60')
         except Exception as e:

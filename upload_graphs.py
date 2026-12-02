@@ -51,7 +51,7 @@ def uploadPngGraphs(DIR, s3_bucket, start_time, process_radon_sensors, create_we
     tic = time.perf_counter()
     for file in os.listdir(directory):
         upload_expires = expires_1_hour if 'radon' in file else expires
-        s3.Bucket(s3_bucket).upload_file(os.path.join(directory, file), f"latest_graphs/{file}",
+        s3.Bucket(s3_bucket).upload_file(os.path.join(directory, file), f"{export_data.s3Prefix()}latest_graphs/{file}",
                                          ExtraArgs={'Expires': upload_expires, 'ContentType': 'image/png'})
     toc = time.perf_counter()
     print(f"Daily graphs upload took {toc - tic:0.4f} seconds")
@@ -63,7 +63,7 @@ def uploadPngGraphs(DIR, s3_bucket, start_time, process_radon_sensors, create_we
         tic = time.perf_counter()
         for file in os.listdir(directory):
             upload_expires = expires_1_hour if 'radon' in file else expires_15_minutes
-            s3.Bucket(s3_bucket).upload_file(os.path.join(directory, file), f"latest_graphs/{file}",
+            s3.Bucket(s3_bucket).upload_file(os.path.join(directory, file), f"{export_data.s3Prefix()}latest_graphs/{file}",
                                              ExtraArgs={'Expires': upload_expires, 'ContentType': 'image/png'})
         toc = time.perf_counter()
         print(f"Extra graph uploads took {toc - tic:0.4f} seconds")
