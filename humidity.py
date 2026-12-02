@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 import os
 import re
+import statistics
 import time
 from config import config
 from subprocess import getstatusoutput
 from utils import sendAlertEmail, getExceptionInfo
 
 DIR = os.path.dirname(os.path.realpath(__file__))
+
+HUMIDITY_READINGS = 3
 
 def readHumiditySensors():
     errors = []
@@ -24,15 +27,16 @@ def readHumiditySensors():
             path = os.path.join(DIR, 'DHTXXD')
             status, output = getstatusoutput(path + ' -g' + str(gpio_pin))
             if re.match('0', output):
-                humidity_re = re.search('(\d+\.\d+)$', output)
+                humidity_re = re.search(r'(\d+\.\d+)$', output)
                 humidity = humidity_re.group(1)
                 readings.append(float(humidity))
-                if len(readings) < 5:
-                    time.sleep(2)
+                if len(readings) < HUMIDITY_READINGS:
+                    time.sleep(2)  # the DHT22 needs 2 s between readings
                 else:
-                    avg_humidity = sum(readings)/len(readings)
-                    sensor_readings[sensor['rrd_order']] = avg_humidity
-                    data[sensor['ds_name']] = avg_humidity
+                    # Median, not mean: a single bad reading is thrown out instead of averaged in.
+                    humidity = statistics.median(readings)
+                    sensor_readings[sensor['rrd_order']] = humidity
+                    data[sensor['ds_name']] = humidity
                     break
             else:
                 failed_attempts += 1
