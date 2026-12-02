@@ -203,12 +203,47 @@
     c.el.querySelector('.sub').textContent = '';
   }
 
+  // Hovering shows the readings at the cursor in the "Now" column. Its header then shows that
+  // time ("Nov 26, 4:53 PM"), with the column kept as wide as the widest such label so the columns
+  // don't shift as the mouse moves. Where that wouldn't fit (phones), the header says "Then" and
+  // the time goes on the line under the title instead.
+  function reserveNowWidth(c) {
+    const table = c.el.querySelector('table.legend');
+    const th = table.querySelector('th.now');
+    const label = th.firstElementChild;
+    const pad = parseFloat(getComputedStyle(th).paddingLeft) + parseFloat(getComputedStyle(th).paddingRight);
+    // index and width of the widest of these labels in the header's font
+    const widest = samples => {
+      let best = { i: 0, w: 0 };
+      samples.forEach((s, i) => {
+        label.textContent = s;
+        const w = label.getBoundingClientRect().width;
+        if (w > best.w) best = { i, w };
+      });
+      return best;
+    };
+    const widthFor = samples => Math.ceil(widest(samples).w + pad) + 'px';
+    // The widest date-and-time label: the widest month, then every hour of it (AM and PM differ).
+    const at = (m, h) => new Date(Date.UTC(2026, m, 28, h, 58));
+    const month = widest([...Array(12).keys()].map(m => dateTimeFmt.format(at(m, 12)))).i;
+    const hours = [...Array(24).keys()];
+    th.style.minWidth = widthFor(['Now', ...hours.map(h => timeFmt.format(at(month, h))),
+                                  ...hours.map(h => dateTimeFmt.format(at(month, h)))]);
+    c.timeInHeader = table.scrollWidth <= table.parentElement.clientWidth;
+    if (!c.timeInHeader) th.style.minWidth = widthFor(['Now', 'Then']);
+    c.nowWidth = th.style.minWidth;
+    label.textContent = 'Now';
+  }
+
   function renderLegend(c, idx) {
     const d = c.data;
     const table = c.el.querySelector('table.legend');
     const hovering = idx != null;
-    const nowHead = hovering ? fmtWhen(d.start + idx * d.step) : 'Now';
-    let html = `<tr><th></th><th>${nowHead}</th><th>Min</th><th>Max</th><th class="avg">Avg</th></tr>`;
+    const when = hovering ? fmtWhen(d.start + idx * d.step) : null;
+    const nowHead = !hovering ? 'Now' : c.timeInHeader === false ? 'Then' : when;
+    if (c.timeInHeader === false) c.el.querySelector('.sub').textContent = hovering ? 'Then: ' + when : c.subText;
+    let html = `<tr><th></th><th class="now" style="min-width:${c.nowWidth || ''}"><span>${nowHead}</span></th>` +
+               '<th>Min</th><th>Max</th><th class="avg">Avg</th></tr>';
     d.series.forEach((s, i) => {
       const st = c.stats[i];
       const cur = hovering ? s.values[idx] : st.last;
@@ -218,6 +253,7 @@
         `<td class="avg">${fmtVal(st.avg, d)}</td></tr>`;
     });
     table.innerHTML = html;
+    if (c.nowWidth === undefined) reserveNowWidth(c);
   }
 
   function plotHeight() { return window.innerWidth < 520 ? 280 : 360; }
@@ -295,7 +331,8 @@
     c.el.style.minHeight = '';
     c.data = c.loaded[c.range.id].data;
     c.el.querySelector('h3').textContent = chartTitle(c.data);
-    c.el.querySelector('.sub').textContent = 'Updated ' + fmtWhen(c.data.generated);
+    c.subText = 'Updated ' + fmtWhen(c.data.generated);
+    c.el.querySelector('.sub').textContent = c.subText;
     const age = Date.now() / 1000 - c.data.generated;
     const stale = c.el.querySelector('.stale');
     stale.hidden = age < c.range.stale;
@@ -361,6 +398,7 @@
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => charts.forEach(c => {
         if (c.plot) c.plot.setSize({ width: c.el.querySelector('.plot').clientWidth, height: plotHeight() });
+        if (c.data) { c.nowWidth = undefined; renderLegend(c, null); }
       }), 150);
     });
     // Theme change: rebuild so axis colors follow.
