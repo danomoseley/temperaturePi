@@ -3,14 +3,15 @@
 from pyHS100 import SmartPlug
 from datetime import datetime
 from config import config
+import utils
 
 def runThermostat(thermostat_data):
     verbose = False
     verbose_errors = []
     errors = []
 
-    out = config["thermostat_out"]
-    away = config["thermostat_away"]
+    out = utils.getState("thermostat_out", False)
+    away = utils.getState("thermostat_away", False)
 
     heat_plugs = {}
     is_day = datetime.now().hour in range(8,22)

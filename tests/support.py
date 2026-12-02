@@ -34,11 +34,25 @@ config_module = types.ModuleType('config')
 config_module.config = TEST_CONFIG
 sys.modules['config'] = config_module
 
+# Runtime state (utils.getState/setState) goes to a throwaway file, never database/state.json, so
+# running the tests on a live Pi can't change its buoy/alarm/thermostat flags.
+import tempfile as _tempfile
+import utils as _utils
+_utils.STATE_PATH = os.path.join(_tempfile.mkdtemp(prefix='temperaturePi-tests-'), 'state.json')
+
 if 'pyHS100' not in sys.modules:
     sys.modules['pyHS100'] = types.SimpleNamespace(SmartPlug=None)
 
 
+def reset_state():
+    try:
+        os.remove(_utils.STATE_PATH)
+    except FileNotFoundError:
+        pass
+
+
 def reset_config(**overrides):
+    reset_state()
     TEST_CONFIG.clear()
     TEST_CONFIG.update(copy.deepcopy(BASE_CONFIG))
     TEST_CONFIG.update(overrides)

@@ -53,6 +53,7 @@
 - Add ~/.ssh/id_rsa.pub to authorized_keys on remote server
 - Populate crontab using crontab_example.txt as a guide
 - Install the daemon, which does the 5-minute run and the fast MQTT readings: `sudo cp systemd/temperaturePi.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now temperaturePi` (logs: `journalctl -u temperaturePi -f`)
+- config.py is only read, never written by the code (runtime flags like buoy offline and thermostat away live in database/state.json). After editing config.py, restart the daemon: `sudo systemctl restart temperaturePi`
 - Profit
 
 

@@ -6,6 +6,7 @@ import collections
 from subprocess import getstatusoutput
 import time
 import temperature
+import utils
 
 def createGraphs(daily=True, weekly=False, monthly=False, yearly=False, radon=False, only=None):
     """Draw the PNG graphs. only: a set of filenames to draw (None = all)."""
@@ -610,9 +611,9 @@ def createGraphs(daily=True, weekly=False, monthly=False, yearly=False, radon=Fa
                     "COMMENT:$(date "+%m/%d/%y %l:%M %p" | sed 's/:/\\\:/g')"'''
 
                 if graph_variation['title'] == "Temperature Last 24 Hours":
-                    if config.get("thermostat_away", False):
+                    if utils.getState("thermostat_away", False):
                         command += "' | AWAY'"
-                    if config.get("thermostat_out", False):
+                    if utils.getState("thermostat_out", False):
                         command += "' | OUT'"
                     if config.get("daily_basement_heat_cost", False):
                         daily_basement_heat_minutes = temperature.getCurrentDailyHeatingMinutes(2)

@@ -13,7 +13,7 @@ with open(os.path.join(support.ROOT, 'tests', 'fixtures', 'buoy.html')) as f:
 class LakeReadingsTest(unittest.TestCase):
     def setUp(self):
         support.reset_config()
-        p = mock.patch.object(lake_temp, 'setBuoyOffline')   # it rewrites config.py
+        p = mock.patch.object(lake_temp, 'setBuoyOffline')
         self.offline = p.start()
         self.addCleanup(p.stop)
 

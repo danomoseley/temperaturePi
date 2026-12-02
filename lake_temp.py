@@ -9,7 +9,6 @@ from datetime import datetime
 import temperature
 import os
 import math
-import pprint
 import time
 import utils
 from config import config
@@ -20,10 +19,7 @@ class BuoyOfflineError(Exception):
     pass
 
 def setBuoyOffline(offline=True):
-    pp = pprint.PrettyPrinter(indent=4)
-    config['lake_temp_buoy_offline'] = offline
-    f = open(os.path.join(DIR, 'config.py'), 'w')
-    f.write('config = %s' % pp.pformat(config))
+    utils.setState('lake_temp_buoy_offline', offline)
 
 BUOY_URL = "https://www.wqdatalive.com/project/applet/html/831"
 
@@ -112,7 +108,7 @@ def writeReadingsToDb(readings):
 #This runs once per hour to check if an offline buoy is back
 def checkBuoy():
     if not config.get('lake_temp_sensors_disabled', True):
-        if config.get('lake_temp_buoy_offline', False):
+        if utils.getState('lake_temp_buoy_offline', False):
             try:
                 readings = getReadings()
                 if readings:
@@ -125,7 +121,7 @@ def process():
     """Read the buoy and store it. Returns {param: (value, units)}, or None if it wasn't read."""
     readings = None
     lake_temp_sensors_disabled = config.get('lake_temp_sensors_disabled', True)
-    lake_temp_buoy_offline = config.get('lake_temp_buoy_offline', False)
+    lake_temp_buoy_offline = utils.getState('lake_temp_buoy_offline', False)
     if not lake_temp_sensors_disabled and not lake_temp_buoy_offline:
         errors = []
         try:
@@ -151,20 +147,14 @@ def process():
     return readings
 
 def setCalmAlarmState(in_alarm=True):
-    pp = pprint.PrettyPrinter(indent=4)
-    config['lake_calm_in_alarm'] = in_alarm
-    f = open(os.path.join(DIR, 'config.py'), 'w')
-    f.write('config = %s' % pp.pformat(config))
+    utils.setState('lake_calm_in_alarm', in_alarm)
 
 def setGlassAlarmState(in_alarm=True):
-    pp = pprint.PrettyPrinter(indent=4)
-    config['lake_glass_in_alarm'] = in_alarm
-    f = open(os.path.join(DIR, 'config.py'), 'w')
-    f.write('config = %s' % pp.pformat(config))
+    utils.setState('lake_glass_in_alarm', in_alarm)
 
 def checkCalmness():
-    calm_in_alarm = config.get('lake_calm_in_alarm', False)
-    glass_in_alarm = config.get('lake_glass_in_alarm', False)
+    calm_in_alarm = utils.getState('lake_calm_in_alarm', False)
+    glass_in_alarm = utils.getState('lake_glass_in_alarm', False)
     now = datetime.now()
     if 21 <= now.hour or now.hour < 6:
         if calm_in_alarm or glass_in_alarm:
@@ -172,7 +162,7 @@ def checkCalmness():
         else:
             return
     lake_temp_sensors_disabled = config.get('lake_temp_sensors_disabled', True)
-    lake_temp_buoy_offline = config.get('lake_temp_buoy_offline', False)
+    lake_temp_buoy_offline = utils.getState('lake_temp_buoy_offline', False)
     if not lake_temp_sensors_disabled and not lake_temp_buoy_offline:
         rrd_path = os.path.join(DIR, 'database/wind_speed.rrd')
         command = f"rrdtool graph test.png --start -1hour 'DEF:data={rrd_path}:lake_wind_speed:AVERAGE' PRINT:data:AVERAGE:%lf|awk 'NR>1'"

@@ -3,6 +3,7 @@
 from config import config
 import json
 import smtplib
+import threading
 import time
 import sqlite3
 from datetime import datetime
@@ -31,6 +32,37 @@ def sendAlertEmail(errors):
         # Print the real reason (offline, expired app password, ...) instead of hiding it.
         print('SMTP error: %s: %s' % (type(e).__name__, e))
         return False
+
+# Runtime flags the code changes (buoy offline, lake calm alarms, thermostat away/out). They used to be
+# written back into config.py, which wiped comments, could overwrite edits made while the daemon ran,
+# and left a truncated config.py on a crash mid-write. config.py is now only read.
+STATE_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'database', 'state.json')
+_state_lock = threading.Lock()
+
+def _loadState():
+    try:
+        with open(STATE_PATH) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+def getState(key, default=False):
+    """A runtime flag, re-read from the file on every call so separate processes agree (the daemon,
+    the hourly cron scripts, away.py). Falls back to config.py, where these flags used to live."""
+    state = _loadState()
+    if key in state:
+        return state[key]
+    return config.get(key, default)
+
+def setState(key, value):
+    """Set a runtime flag. Written to a temp file and renamed, so a crash can't leave half a file."""
+    with _state_lock:
+        state = _loadState()
+        state[key] = value
+        tmp = STATE_PATH + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(state, f, indent=1, sort_keys=True)
+        os.replace(tmp, STATE_PATH)
 
 def _alertStatePath():
     DIR = os.path.dirname(os.path.realpath(__file__))
