@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import types
@@ -28,7 +29,7 @@ class MqttPublishTest(unittest.TestCase):
         # Pretend temp.rrd exists so temperature.process() runs; no other sensors or graph files.
         self.stubs['temperature'].process.return_value = {'well': 40.0, 'note': "it's"}
         for p in [
-            mock.patch('os.path.isfile', side_effect=lambda p: p.endswith('temp.rrd')),
+            mock.patch('os.path.isfile', side_effect=lambda p: os.path.basename(p) == 'temp.rrd'),
             mock.patch('os.listdir', return_value=[]),
         ]:
             p.start()
@@ -61,6 +62,23 @@ class MqttPublishTest(unittest.TestCase):
                                        '-h', 'broker.invalid'])
         self.assertEqual(json.loads(command[command.index('-m') + 1]),
                          {'temperature': {'well': 40.0, 'note': "it's"}})
+
+    def test_lake_readings_included_after_lake_runs(self):
+        self.stubs['lake_temp'].process.return_value = {'temp_0m': (41.2, 'f'), 'windsp': (3.1, 'm/s')}
+        ok = subprocess.CompletedProcess([], 0, '', '')
+        with mock.patch('os.path.isfile', side_effect=lambda p: os.path.basename(p) in ('temp.rrd', 'lake_temp.rrd')), \
+             mock.patch('subprocess.run', return_value=ok) as run, mock.patch('builtins.print'):
+            self.process()
+        command = run.call_args.args[0]
+        payload = json.loads(command[command.index('-m') + 1])
+        self.assertEqual(payload['lake'], {'temp_0m': [41.2, 'f'], 'windsp': [3.1, 'm/s']})
+
+    def test_unserializable_payload_does_not_stop_the_run(self):
+        self.stubs['temperature'].process.return_value = {'bad': object()}
+        with mock.patch('subprocess.run') as run, mock.patch('builtins.print'):
+            self.process()
+        run.assert_not_called()
+        self.stubs['graphs'].createGraphs.assert_called()
 
 
 if __name__ == '__main__':

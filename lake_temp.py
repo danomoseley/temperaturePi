@@ -83,6 +83,8 @@ def checkBuoy():
                 pass
 
 def process():
+    """Read the buoy and store it. Returns {param: (value, units)}, or None if it wasn't read."""
+    readings = None
     lake_temp_sensors_disabled = config.get('lake_temp_sensors_disabled', True)
     lake_temp_buoy_offline = config.get('lake_temp_buoy_offline', False)
     if not lake_temp_sensors_disabled and not lake_temp_buoy_offline:
@@ -107,6 +109,7 @@ def process():
             if 'gmail' in config:
                 utils.sendAlertEmail(errors)
             print('\n'.join(errors))
+    return readings
 
 def setCalmAlarmState(in_alarm=True):
     pp = pprint.PrettyPrinter(indent=4)

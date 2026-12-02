@@ -50,19 +50,6 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
         toc = time.perf_counter()
         print(f"Pressure processing took {toc - tic:0.4f} seconds")
 
-    if 'mqtt' in config and 'host' in config['mqtt']:
-        site_slug = config['site_display_name'].lower().replace(' ', '_')
-        # Argument list, not a shell string, so quotes in the JSON can't break the command.
-        # A failed publish (broker down) is printed and the run carries on to the graphs and upload.
-        command = ['/usr/bin/mosquitto_pub', '-t', 'temperaturePi/%s/sensors' % site_slug,
-                   '-h', config['mqtt']['host'], '-m', json.dumps(data)]
-        try:
-            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
-            if result.returncode != 0:
-                errors.append('MQTT publish failed - %d - %s' % (result.returncode, result.stderr.strip()))
-        except (OSError, subprocess.TimeoutExpired) as e:
-            errors.append('MQTT publish failed - %s' % e)
-
     if os.path.isfile(os.path.join(DIR, 'database', 'radon.rrd')):
         if process_radon_sensors:
             tic = time.perf_counter()
@@ -74,9 +61,22 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
 
     if os.path.isfile(os.path.join(DIR, 'database', 'lake_temp.rrd')):
         tic = time.perf_counter()
-        lake_temp.process()
+        data["lake"] = lake_temp.process()
         toc = time.perf_counter()
         print(f"Lake Temp processing took {toc - tic:0.4f} seconds")
+
+    if 'mqtt' in config and 'host' in config['mqtt']:
+        site_slug = config['site_display_name'].lower().replace(' ', '_')
+        # Argument list, not a shell string, so quotes in the JSON can't break the command.
+        # A failed publish (broker down) is printed and the run carries on to the graphs and upload.
+        try:
+            command = ['/usr/bin/mosquitto_pub', '-t', 'temperaturePi/%s/sensors' % site_slug,
+                       '-h', config['mqtt']['host'], '-m', json.dumps(data)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            if result.returncode != 0:
+                errors.append('MQTT publish failed - %d - %s' % (result.returncode, result.stderr.strip()))
+        except (OSError, subprocess.TimeoutExpired, TypeError, ValueError) as e:
+            errors.append('MQTT publish failed - %s' % e)
 
     graphs.createGraphs(daily=True, radon=process_radon_sensors)
 
