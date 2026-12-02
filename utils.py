@@ -143,8 +143,20 @@ class dbConnection(object):
     def __new__(cls):
         if cls.conn is None:
             cls.conn = sqlite3.connect(DB_PATH, timeout=DB_TIMEOUT)
+            useWal(cls.conn)
 
         return cls.conn
+
+def useWal(conn):
+    """Switch the database file to write-ahead logging (it stays that way). With the default rollback
+    journal a long read (the backup, an ad-hoc query) blocks the 5-minute writes; in WAL mode readers
+    and the writer don't wait for each other. Returns the journal mode now in effect."""
+    try:
+        return conn.execute('PRAGMA journal_mode=WAL').fetchone()[0]
+    except sqlite3.OperationalError as e:
+        # Busy (another connection has it open in rollback mode); try again on the next start.
+        print('Could not switch the database to WAL: %s' % e, flush=True)
+        return None
 
 @contextmanager
 def dbWrite():

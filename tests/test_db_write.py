@@ -77,5 +77,37 @@ class DbWriteTest(unittest.TestCase):
         self.assertEqual(self.count(), 0)
 
 
+class WalTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.path = os.path.join(self.dir.name, 'sensor_values.db')
+        self.saved = (utils.DB_PATH, utils.dbConnection.conn)
+        utils.DB_PATH, utils.dbConnection.conn = self.path, None
+
+    def tearDown(self):
+        utils.dbConnection.conn.close()
+        utils.DB_PATH, utils.dbConnection.conn = self.saved
+
+    def test_connection_switches_the_file_to_wal(self):
+        conn = utils.dbConnection()
+        conn.execute('CREATE TABLE t (x)')
+        conn.commit()
+        self.assertEqual(sqlite3.connect(self.path).execute('PRAGMA journal_mode').fetchone()[0], 'wal')
+
+    def test_a_long_read_does_not_block_a_write(self):
+        conn = utils.dbConnection()
+        conn.execute('CREATE TABLE t (x)')
+        conn.commit()
+        reader = sqlite3.connect(self.path, isolation_level=None)
+        reader.execute('BEGIN')
+        reader.execute('SELECT count(*) FROM t').fetchone()
+        conn.execute('PRAGMA busy_timeout=100')
+        with utils.dbWrite() as cur:          # would raise "database is locked" in rollback mode
+            cur.execute('INSERT INTO t VALUES (1)')
+        reader.execute('COMMIT')
+        reader.close()
+
+
 if __name__ == '__main__':
     unittest.main()
