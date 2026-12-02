@@ -15,6 +15,7 @@ def import_upload_graphs():
              ['temperature', 'lake_temp', 'pressure', 'humidity', 'radon', 'graphs', 'boto3', 'export_data']}
     stubs['export_data'].exportData.return_value = ({}, [])
     stubs['export_data'].uploadData.return_value = []
+    stubs['export_data'].s3Prefix.return_value = ''
     patcher = mock.patch.dict(sys.modules, stubs)
     patcher.start()
     sys.modules.pop('upload_graphs', None)
@@ -131,6 +132,17 @@ class DataAndPngTest(unittest.TestCase):
         support.TEST_CONFIG['png_graphs'] = ['temp_daily.png']
         self.run_at(14, 20)
         self.stubs['graphs'].createGraphs.assert_called_with(daily=True, radon=False, only={'temp_daily.png'})
+
+    def test_one_s3_client_for_data_and_pngs(self):
+        self.stubs['graphs'].createGraphs.side_effect = None
+        with mock.patch('os.listdir', return_value=['temp_daily_mobile.png']):
+            self.run_at(14, 20)
+        boto3 = self.stubs['boto3']
+        boto3.client.assert_called_once_with('s3')
+        boto3.resource.assert_not_called()
+        client = boto3.client.return_value
+        self.assertIs(self.stubs['export_data'].uploadData.call_args.args[1], client)
+        self.assertEqual(client.upload_file.call_args.args[1:], ('bucket', 'latest_graphs/temp_daily_mobile.png'))
 
     def test_png_graphs_false_draws_nothing(self):
         support.TEST_CONFIG['png_graphs'] = False

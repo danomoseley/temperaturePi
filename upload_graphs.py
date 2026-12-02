@@ -37,7 +37,7 @@ def graphSchedule(start_time):
     yearly = start_time.hour == YEARLY_GRAPH_HOUR and 10 <= minute < 15
     return weekly, monthly, yearly
 
-def uploadPngGraphs(DIR, s3_bucket, start_time, process_radon_sensors, create_weekly,
+def uploadPngGraphs(s3, DIR, s3_bucket, start_time, process_radon_sensors, create_weekly,
                     create_monthly, create_yearly, create_radon_extras, only):
     graphs.createGraphs(daily=True, radon=process_radon_sensors, only=only)
 
@@ -46,12 +46,11 @@ def uploadPngGraphs(DIR, s3_bucket, start_time, process_radon_sensors, create_we
     expires_15_minutes = roundDownDatetime(datetime.utcnow() + timedelta(minutes=15))
 
     directory = os.path.join(DIR, 'latest_graphs')
-    s3 = boto3.resource('s3')
 
     tic = time.perf_counter()
     for file in os.listdir(directory):
         upload_expires = expires_1_hour if 'radon' in file else expires
-        s3.Bucket(s3_bucket).upload_file(os.path.join(directory, file), f"{export_data.s3Prefix()}latest_graphs/{file}",
+        s3.upload_file(os.path.join(directory, file), s3_bucket, f"{export_data.s3Prefix()}latest_graphs/{file}",
                                          ExtraArgs={'Expires': upload_expires, 'ContentType': 'image/png'})
     toc = time.perf_counter()
     print(f"Daily graphs upload took {toc - tic:0.4f} seconds")
@@ -63,7 +62,7 @@ def uploadPngGraphs(DIR, s3_bucket, start_time, process_radon_sensors, create_we
         tic = time.perf_counter()
         for file in os.listdir(directory):
             upload_expires = expires_1_hour if 'radon' in file else expires_15_minutes
-            s3.Bucket(s3_bucket).upload_file(os.path.join(directory, file), f"{export_data.s3Prefix()}latest_graphs/{file}",
+            s3.upload_file(os.path.join(directory, file), s3_bucket, f"{export_data.s3Prefix()}latest_graphs/{file}",
                                              ExtraArgs={'Expires': upload_expires, 'ContentType': 'image/png'})
         toc = time.perf_counter()
         print(f"Extra graph uploads took {toc - tic:0.4f} seconds")
@@ -148,7 +147,9 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
                         (('week', create_weekly), ('month', create_monthly), ('year', create_yearly)) if wanted]
     data_files, export_errors = export_data.exportData(ranges)
     errors.extend(export_errors)
-    errors.extend(export_data.uploadData(data_files, boto3.client('s3'), s3_bucket))
+    # One S3 client for everything: creating one takes several seconds on a Pi 1.
+    s3 = boto3.client('s3')
+    errors.extend(export_data.uploadData(data_files, s3, s3_bucket))
     toc = time.perf_counter()
     print(f"Data export and upload ({', '.join(ranges)}) took {toc - tic:0.4f} seconds")
 
@@ -157,7 +158,7 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
     png_graphs = config.get('png_graphs', True)
     if png_graphs:
         only = None if png_graphs is True else set(png_graphs)
-        uploadPngGraphs(DIR, s3_bucket, start_time, process_radon_sensors, create_weekly,
+        uploadPngGraphs(s3, DIR, s3_bucket, start_time, process_radon_sensors, create_weekly,
                         create_monthly, create_yearly, create_radon_extras, only)
 
     if os.path.isfile(os.path.join(DIR, 'database', 'lake_temp.rrd')):
