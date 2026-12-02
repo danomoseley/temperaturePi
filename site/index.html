@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<!-- Template: deploy_site.py fills in the {{...}} placeholders from config['site'] and uploads it. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="shortcut icon" sizes="128x128" href="icon.png">
+  <title>{{title}}</title>
+{{meta}}
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.iife.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #ffffff; --fg: #222222; --muted: #6b6b6b; --grid: #e6e6e6; --card: #fafafa;
+      --border: #e0e0e0; --link: #1a55c4; --warn-bg: #fff4d6; --warn-fg: #7a5400;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #16181b; --fg: #e4e4e4; --muted: #9a9a9a; --grid: #2c2f33; --card: #1d2024;
+        --border: #30343a; --link: #7fb0ff; --warn-bg: #3a2f12; --warn-fg: #f0cf7a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; font-size: 15px;
+    }
+    a { color: var(--link); }
+    .page { width: 100%; max-width: 1127px; margin: 0 auto; padding: 12px 16px 40px; }
+    .links { text-align: center; font-size: 1.3em; line-height: 1.6; margin-bottom: 12px; }
+    /* Helpers for config['site']['header_html']: a box that keeps its aspect ratio
+       (set padding-top to height/width, e.g. 75%) holding an iframe, img or video. */
+    .media { position: relative; width: 100%; margin-bottom: 20px; }
+    .media > iframe, .media > video, .media > img, .media > a > img {
+      border: none; position: absolute; top: 0; left: 0; height: 100%; width: 100%; object-fit: cover; }
+
+    h2.range { font-size: 1.15em; margin: 28px 0 10px; color: var(--muted); font-weight: 600; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px 12px 8px; margin-bottom: 16px;
+    }
+    .card h3 { margin: 0 0 2px; font-size: 1.05em; }
+    .card .sub { color: var(--muted); font-size: 0.85em; margin-bottom: 6px; min-height: 1.2em; }
+    .card .stale { background: var(--warn-bg); color: var(--warn-fg); border-radius: 4px; padding: 4px 8px;
+                   font-size: 0.85em; margin-bottom: 6px; }
+    .card .plot { width: 100%; min-height: 240px; }
+    .card .msg { color: var(--muted); padding: 40px 0; text-align: center; }
+
+    table.legend { width: 100%; border-collapse: collapse; font-size: 0.9em; margin-top: 4px;
+                   font-variant-numeric: tabular-nums; }
+    table.legend th { color: var(--muted); font-weight: 500; text-align: right; padding: 2px 6px; white-space: nowrap; }
+    table.legend th:first-child { text-align: left; }
+    table.legend td { text-align: right; padding: 2px 6px; white-space: nowrap; }
+    table.legend td.name { text-align: left; cursor: pointer; user-select: none; white-space: normal; }
+    table.legend tr.off td { opacity: 0.4; }
+    .swatch { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle;
+              margin-right: 6px; position: relative; top: -1px; }
+    .hint { color: var(--muted); font-size: 0.8em; text-align: center; margin-top: 4px; }
+
+    /* uPlot draws its own axes on canvas; keep its selection box visible in both themes */
+    .u-select { background: rgba(127, 127, 127, 0.15); }
+    @media (max-width: 520px) {
+      body { font-size: 14px; }
+      table.legend th.avg, table.legend td.avg { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+{{header}}
+    <div id="charts"></div>
+    <p class="hint">Drag across a chart to zoom, double-click to reset. Tap a name to hide or show it.</p>
+  </div>
+
+  <script>
+  'use strict';
+  // Chart data comes from export_data.py on the temperaturePi, uploaded to data/<chart>_<range>.json.
+  const TZ = {{timezone_json}};   // the site's time zone, whatever the viewer's
+  const RANGES = [
+    // refresh: how often to re-fetch; stale: when to warn that the camp may be offline (seconds)
+    { id: 'day',   heading: 'Last 24 hours', refresh: 60,   stale: 15 * 60 },
+    { id: 'week',  heading: 'Last week',     refresh: 600,  stale: 3 * 3600 },
+    { id: 'month', heading: 'Last month',    refresh: 600,  stale: 3 * 3600 },
+    { id: 'year',  heading: 'Last year',     refresh: 3600, stale: 2 * 86400 },
+  ];
+
+  const charts = [];   // { el, range, chartId, plot, data, hidden:Set, visible }
+
+  function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+  function chartTitle(d) {
+    const site = d.site ? d.site + ' ' : '';
+    if (d.range === 'day') return `${site}${d.title} Last 24 Hours`;
+    const word = { week: 'Weekly', month: 'Monthly', year: 'Yearly' }[d.range];
+    return `${site}${word} ${d.title}`;
+  }
+
+  const timeFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
+  const dateTimeFmt = new Intl.DateTimeFormat('en-US',
+    { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  function fmtWhen(ts) {
+    const sameDay = new Date().toLocaleDateString('en-US', { timeZone: TZ }) ===
+                    new Date(ts * 1000).toLocaleDateString('en-US', { timeZone: TZ });
+    return (sameDay ? timeFmt : dateTimeFmt).format(new Date(ts * 1000));
+  }
+
+  function fmtVal(v, d) { return v == null ? '–' : v.toFixed(d.decimals) + d.unit; }
+
+  function stats(values) {
+    let min = Infinity, max = -Infinity, sum = 0, n = 0, last = null;
+    for (const v of values) {
+      if (v == null) continue;
+      if (v < min) min = v;
+      if (v > max) max = v;
+      sum += v; n++; last = v;
+    }
+    return n ? { last, min, max, avg: sum / n } : { last: null, min: null, max: null, avg: null };
+  }
+
+  function buildCard(range, chartId) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    el.innerHTML = '<h3></h3><div class="sub"></div><div class="stale" hidden></div>' +
+                   '<div class="plot"><div class="msg">Loading…</div></div><table class="legend"></table>';
+    const c = { el, range, chartId, plot: null, data: null, hidden: new Set(), visible: false, loadedAt: 0 };
+    charts.push(c);
+    return c;
+  }
+
+  function renderLegend(c, idx) {
+    const d = c.data;
+    const table = c.el.querySelector('table.legend');
+    const hovering = idx != null;
+    const nowHead = hovering ? fmtWhen(d.start + idx * d.step) : 'Now';
+    let html = `<tr><th></th><th>${nowHead}</th><th>Min</th><th>Max</th><th class="avg">Avg</th></tr>`;
+    d.series.forEach((s, i) => {
+      const st = c.stats[i];
+      const cur = hovering ? s.values[idx] : st.last;
+      html += `<tr class="${c.hidden.has(i) ? 'off' : ''}" data-i="${i}">` +
+        `<td class="name"><span class="swatch" style="background:${s.color || '#888'}"></span>${s.name}</td>` +
+        `<td>${fmtVal(cur, d)}</td><td>${fmtVal(st.min, d)}</td><td>${fmtVal(st.max, d)}</td>` +
+        `<td class="avg">${fmtVal(st.avg, d)}</td></tr>`;
+    });
+    table.innerHTML = html;
+  }
+
+  function plotHeight() { return window.innerWidth < 520 ? 230 : 320; }
+
+  function draw(c) {
+    const d = c.data;
+    const box = c.el.querySelector('.plot');
+    const xs = d.series.length ? d.series[0].values.map((_, i) => d.start + i * d.step) : [];
+    const aligned = [xs, ...d.series.map(s => s.values)];
+    c.stats = d.series.map(s => stats(s.values));
+
+    if (c.plot && c.plot.series.length === d.series.length + 1) {
+      c.plot.setData(aligned);
+    } else {
+      if (c.plot) c.plot.destroy();
+      box.innerHTML = '';
+      const fg = css('--fg'), grid = css('--grid');
+      const axis = { stroke: fg, grid: { stroke: grid, width: 1 }, ticks: { stroke: grid, width: 1 } };
+      c.plot = new uPlot({
+        width: box.clientWidth,
+        height: plotHeight(),
+        tzDate: ts => uPlot.tzDate(new Date(ts * 1000), TZ),
+        legend: { show: false },
+        cursor: { drag: { x: true, y: false } },
+        scales: { x: { time: true } },
+        series: [{}].concat(d.series.map((s, i) => ({
+          label: s.name, stroke: s.color || '#888', width: 2, show: !c.hidden.has(i), points: { show: false },
+        }))),
+        axes: [
+          axis,
+          Object.assign({}, axis, {
+            label: d.label, size: 60,
+            values: (u, vals) => vals.map(v => v.toFixed(d.decimals > 1 ? 2 : (Math.abs(v) < 10 && v % 1 ? 1 : 0))),
+          }),
+        ],
+        hooks: { setCursor: [u => renderLegend(c, u.cursor.idx)] },
+      }, aligned, box);
+    }
+    renderLegend(c, null);
+  }
+
+  async function load(c) {
+    const url = `data/${c.chartId}_${c.range.id}.json`;
+    c.loadedAt = Date.now();
+    try {
+      const res = await fetch(url, { cache: 'no-cache' });
+      if (res.status === 404 || res.status === 403) {
+        // Chart not exported at this site (e.g. radon off) or not generated yet.
+        if (!c.data) c.el.hidden = true;
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      c.data = await res.json();
+    } catch (e) {
+      if (!c.data) c.el.querySelector('.plot').innerHTML = `<div class="msg">Couldn't load this chart (${e.message}).</div>`;
+      return;
+    }
+    c.el.hidden = false;
+    c.el.querySelector('h3').textContent = chartTitle(c.data);
+    c.el.querySelector('.sub').textContent = 'Updated ' + fmtWhen(c.data.generated);
+    const age = Date.now() / 1000 - c.data.generated;
+    const stale = c.el.querySelector('.stale');
+    stale.hidden = age < c.range.stale;
+    stale.textContent = `No new data since ${fmtWhen(c.data.generated)}. The camp may be offline.`;
+    draw(c);
+  }
+
+  async function chartIds() {
+    // Which charts this site exports, in page order (written by export_data.py).
+    try {
+      const res = await fetch('data/charts.json', { cache: 'no-cache' });
+      if (res.ok) return (await res.json()).charts;
+    } catch (e) { /* fall through */ }
+    return [];
+  }
+
+  async function init() {
+    const root = document.getElementById('charts');
+    const CHART_IDS = await chartIds();
+    if (!CHART_IDS.length) {
+      root.innerHTML = '<p class="hint">No chart data yet.</p>';
+      return;
+    }
+    for (const range of RANGES) {
+      const h = document.createElement('h2');
+      h.className = 'range';
+      h.textContent = range.heading;
+      root.appendChild(h);
+      for (const id of CHART_IDS) root.appendChild(buildCard(range, id).el);
+    }
+
+    // Legend clicks toggle a series.
+    root.addEventListener('click', e => {
+      const row = e.target.closest('tr[data-i]');
+      if (!row) return;
+      const c = charts.find(x => x.el.contains(row));
+      const i = Number(row.dataset.i);
+      c.hidden.has(i) ? c.hidden.delete(i) : c.hidden.add(i);
+      c.plot.setSeries(i + 1, { show: !c.hidden.has(i) });
+      renderLegend(c, null);
+    });
+
+    // Load charts when they come near the screen, so the week/month/year ones cost nothing until scrolled to.
+    const io = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const c = charts.find(x => x.el === entry.target);
+        c.visible = entry.isIntersecting;
+        if (c.visible && !c.loadedAt) load(c);
+      }
+    }, { rootMargin: '400px 0px' });
+    charts.forEach(c => io.observe(c.el));
+
+    // Refresh what's on screen; catch up on everything when the tab comes back.
+    setInterval(() => {
+      const now = Date.now();
+      charts.forEach(c => {
+        if (c.visible && c.loadedAt && now - c.loadedAt > c.range.refresh * 1000 && !document.hidden) load(c);
+      });
+    }, 15000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) charts.forEach(c => { if (c.visible && c.loadedAt) load(c); });
+    });
+
+    let resizeTimer;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => charts.forEach(c => {
+        if (c.plot) c.plot.setSize({ width: c.el.querySelector('.plot').clientWidth, height: plotHeight() });
+      }), 150);
+    });
+    // Theme change: rebuild so axis colors follow.
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => charts.forEach(c => {
+      if (c.plot) { c.plot.destroy(); c.plot = null; draw(c); }
+    }));
+  }
+
+  init();
+  </script>
+</body>
+</html>

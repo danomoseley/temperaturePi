@@ -216,4 +216,20 @@ config = {
     # PNG graphs: True = all (default), False = none, or a list to keep, e.g. for a phone widget.
     # The page from deploy_site.py draws its charts in the browser from data/*.json instead.
     'png_graphs': ['temp_daily.png', 'temp_daily_mobile.png'],
+    # The browser-chart page (site/index.html), filled in and uploaded by deploy_site.py.
+    # Every key is optional; see deploy_site.py.
+    'site': {
+        'title': 'Red Camp Temperature',
+        'description': 'Live photo, current day timelapse, and historical temperatures at Red Camp.',
+        'url': 'https://my.domain.com',
+        'image': 'https://my.domain.com/latest_pic.jpg',
+        'timezone': 'America/New_York',
+        'header_html': """
+    <div class="links">
+      <a href="latest_pic.jpg">Current Photo</a> &nbsp;|&nbsp; <a href="https://timelapse.my.domain.com">Today's Timelapse</a>
+    </div>
+    <div class="media" style="padding-top: 75.12%">
+      <iframe src="https://timelapse.my.domain.com/clip" allow="autoplay; picture-in-picture" allowfullscreen></iframe>
+    </div>""",
+    },
 }
