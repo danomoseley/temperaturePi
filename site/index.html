@@ -55,6 +55,7 @@
     .tile .v { white-space: nowrap; }
     .tile .swatch { width: 0.65em; height: 0.65em; margin-right: 5px; }
     .tile .more { color: var(--muted); font-size: 0.8em; line-height: 1.45; padding-left: calc(0.65em + 5px); }
+    .tile .none { color: var(--muted); font-size: 0.85em; line-height: 1.45; }
 
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 8px;
@@ -74,6 +75,9 @@
     /* switching to a chart that's still downloading: keep the old one, faded, so nothing moves */
     .card.loading .plot, .card.loading table.legend { opacity: 0.35; }
     .card .msg { color: var(--muted); padding: 40px 0; text-align: center; }
+    .card .msg button { display: block; margin: 12px auto 0; font: inherit; font-size: 0.9em; color: var(--link);
+                        background: none; border: 1px solid var(--border); border-radius: 6px; padding: 6px 14px;
+                        cursor: pointer; }
 
     table.legend { width: 100%; border-collapse: collapse; font-size: 1em; margin-top: 6px;
                    font-variant-numeric: tabular-nums; }
@@ -145,6 +149,10 @@
   const DAY = RANGES[0];
   const STALE_SECONDS = 15 * 60;   // warn that the camp may be offline after this long without new data
   const TILE_ROWS = 6;   // a tile with more readings (the lake's depths) shows the first few, "+N more" and the last
+  // A chart whose latest reading is older than this isn't reporting (the lake buoy is pulled for the
+  // winter, a sensor fails): its tile says since when instead of showing old values as current.
+  const RECENT_SECONDS = 3600;
+  const YEAR = RANGES[3];
 
   let chartIds = [];        // from charts.json, in tile order
   const missing = new Set();  // charts listed but without data (not exported yet)
@@ -168,6 +176,12 @@
                     new Date(ts * 1000).toLocaleDateString('en-US', { timeZone: TZ });
     return (sameDay ? timeFmt : dateTimeFmt).format(new Date(ts * 1000));
   }
+
+  const dateFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, month: 'short', day: 'numeric' });
+  const isToday = ts => new Date().toLocaleDateString('en-US', { timeZone: TZ }) ===
+                        new Date(ts * 1000).toLocaleDateString('en-US', { timeZone: TZ });
+  // "3:10 PM" today, else "Nov 28"
+  function fmtDay(ts) { return (isToday(ts) ? timeFmt : dateFmt).format(new Date(ts * 1000)); }
 
   // The unit is wrapped so phones can hide it in the legend (the axis label already says it).
   function fmtVal(v, d) { return v == null ? '–' : v.toFixed(d.decimals) + (d.unit ? `<span class="u">${d.unit}</span>` : ''); }
@@ -221,6 +235,40 @@
       }
     })();
   }
+  // Time of the latest reading of any sensor in a data file, or null if it has none.
+  function latestReading(d) {
+    let last = -1;
+    for (const s of d.series) {
+      for (let i = s.values.length - 1; i > last; i--) if (s.values[i] != null) { last = i; break; }
+    }
+    return last < 0 ? null : d.start + last * d.step;
+  }
+  // The chart's latest reading in any range fetched so far (shorter ranges cover the most recent time).
+  function lastSeen(chart) {
+    for (const r of RANGES) {
+      const e = cache[key(chart, r)];
+      const ts = e && latestReading(e.data);
+      if (ts) return ts;
+    }
+    return null;
+  }
+  // When a chart has nothing recent, fetch its year file (once) to say since when.
+  const yearRequested = new Set();
+  function findLastSeen(chart) {
+    if (lastSeen(chart) || yearRequested.has(chart)) return;
+    yearRequested.add(chart);
+    fetchData(chart, YEAR).then(() => {
+      renderTiles();
+      if (c.chart === chart && c.noReadings) show();
+    });
+  }
+  function sinceText(chart) {
+    const ts = lastSeen(chart);
+    if (ts) return `No readings since ${fmtDay(ts)}`;
+    findLastSeen(chart);
+    return cache[key(chart, YEAR)] ? 'No readings in the past year' : 'No recent readings';
+  }
+
   const due = (chart, range) => {
     const e = cache[key(chart, range)];
     return !inflight[key(chart, range)] && (!e || Date.now() - e.at > range.refresh * 1000);
@@ -235,6 +283,11 @@
       if (!e) return `<button type="button" class="tile" data-chart="${id}" aria-pressed="${id === c.chart}"><div class="t">…</div></button>`;
       const d = e.data;
       newest = Math.max(newest, d.generated);
+      const latest = latestReading(d);
+      if (!latest || Date.now() / 1000 - latest > RECENT_SECONDS) {
+        return `<button type="button" class="tile" data-chart="${id}" aria-pressed="${id === c.chart}">` +
+               `<div class="t">${d.title}</div><div class="none">${sinceText(id)}</div></button>`;
+      }
       const row = s =>
         `<div class="r"><span class="n"><span class="swatch" style="background:${s.color || '#888'}"></span>${s.name}</span>` +
         `<span class="v">${fmtVal(stats(s.values).last, d)}</span></div>`;
@@ -304,12 +357,25 @@
 
   function show() {
     const d = cache[key(c.chart, c.range)].data;
+    c.el.querySelector('h3').textContent = d.title;
+    c.subText = 'Updated ' + fmtWhen(d.generated);
+    // Nothing in this range (the buoy is out for the winter): say when the latest reading was, and
+    // offer the year, rather than drawing empty axes.
+    c.noReadings = !latestReading(d);
+    if (c.noReadings) {
+      const ts = lastSeen(c.chart);
+      if (!ts) findLastSeen(c.chart);
+      const span = { day: 'last day', week: 'last week', month: 'last month', year: 'past year' }[c.range.id];
+      const when = ts ? ` The latest was ${isToday(ts) ? 'at' : 'on'} ${fmtDay(ts)}.` : '';
+      showMessage(`No readings in the ${span}.${when}` +
+                  (c.range !== YEAR ? '<button type="button" data-range="year">Show the year</button>' : ''));
+      c.el.querySelector('.sub').textContent = c.subText;
+      return;
+    }
     c.el.classList.remove('loading');
     c.el.style.minHeight = '';
     if (!c.data || c.data.id !== d.id) c.nowWidth = undefined;   // other sensors: measure the legend again
     c.data = d;
-    c.el.querySelector('h3').textContent = d.title;
-    c.subText = 'Updated ' + fmtWhen(d.generated);
     c.el.querySelector('.sub').textContent = c.subText;
     draw();
   }
@@ -338,12 +404,12 @@
     const at = (m, h) => new Date(Date.UTC(2026, m, 28, h, 58));
     const month = widest([...Array(12).keys()].map(m => dateTimeFmt.format(at(m, 12)))).i;
     const hours = [...Array(24).keys()];
-    th.style.minWidth = widthFor(['Now', ...hours.map(h => timeFmt.format(at(month, h))),
+    th.style.minWidth = widthFor(['Now', 'Last', ...hours.map(h => timeFmt.format(at(month, h))),
                                   ...hours.map(h => dateTimeFmt.format(at(month, h)))]);
     c.timeInHeader = table.scrollWidth <= table.parentElement.clientWidth;
-    if (!c.timeInHeader) th.style.minWidth = widthFor(['Now', 'Then']);
+    if (!c.timeInHeader) th.style.minWidth = widthFor(['Now', 'Last', 'Then']);
     c.nowWidth = th.style.minWidth;
-    label.textContent = 'Now';
+    label.textContent = c.idleHead;
   }
 
   function renderLegend(idx) {
@@ -351,7 +417,10 @@
     const table = c.el.querySelector('table.legend');
     const hovering = idx != null;
     const when = hovering ? fmtWhen(d.start + idx * d.step) : null;
-    const nowHead = !hovering ? 'Now' : c.timeInHeader === false ? 'Then' : when;
+    // "Now" for current readings; "Last" when the latest is old (a range that ends before the buoy came out)
+    const latest = latestReading(d);
+    c.idleHead = latest && Date.now() / 1000 - latest <= RECENT_SECONDS ? 'Now' : 'Last';
+    const nowHead = !hovering ? c.idleHead : c.timeInHeader === false ? 'Then' : when;
     if (c.timeInHeader === false) c.el.querySelector('.sub').textContent = hovering ? 'Then: ' + when : c.subText;
     let html = `<tr><th></th><th class="now" style="min-width:${c.nowWidth || ''}"><span>${nowHead}</span></th>` +
                '<th>Min</th><th>Max</th><th class="avg">Avg</th></tr>';
@@ -443,7 +512,7 @@
       if (tile && tile.dataset.chart !== c.chart) select(tile.dataset.chart, c.range);
     });
     c.el.addEventListener('click', e => {
-      const button = e.target.closest('.seg button[data-range]');
+      const button = e.target.closest('button[data-range]');   // the range switch, or "Show the year"
       if (button) {
         const range = RANGES.find(r => r.id === button.dataset.range);
         if (range !== c.range) select(c.chart, range);
