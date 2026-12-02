@@ -228,9 +228,10 @@ config = {
     # Backups of database/ and config.py (backup_db.py, run hourly by the daemon). The server needs
     # this Pi's ssh key, plus sqlite3 and rsync.
     'remote': {'host': '192.168.1.2', 'user': 'temperaturePi', 'path': '/backups/mysite/'},
-    # Optional; these are the defaults. snapshot_weekday: 0 = Monday ... 6 = Sunday, None = only
-    # when the server copy needs one (missing, damaged, or a schema change).
-    'backup': {'minute': 17, 'snapshot_weekday': 6, 'snapshot_hour': 4, 'bwlimit_kbps': 2000,
+    # Optional; these are the defaults. A snapshot is a full copy (~25 min on a Pi 1 for 1 GB), taken
+    # when the server copy needs one (missing, damaged, or a schema change); snapshot_weekday
+    # (0 = Monday ... 6 = Sunday) adds a weekly one.
+    'backup': {'minute': 17, 'snapshot_weekday': None, 'snapshot_hour': 4, 'bwlimit_kbps': 2000,
                'alert_after_failures': 3},
     # Folder in the bucket when several sites share one, e.g. 'quest/'. Default: bucket root.
     's3_prefix': '',

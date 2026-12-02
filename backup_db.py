@@ -10,9 +10,11 @@ corrupt copy on the server. Instead:
       the server copy in one sqlite3 transaction over ssh. A few KB, a few seconds.
   snapshot - a consistent copy made with VACUUM INTO (WAL mode, so it doesn't block the 5-minute
       writes), copied over, checked with PRAGMA quick_check on the server, then swapped in; the
-      copy it replaces is kept as sensor_values.db.prev. Taken weekly (it also picks up edits to old
-      rows), and instead of an incremental whenever the server copy is missing, fails quick_check,
-      has a different schema (a new table or column), is ahead of the Pi, or is too far behind.
+      copy it replaces is kept as sensor_values.db.prev. Taken instead of an incremental whenever the
+      server copy is missing, fails quick_check, has a different schema (a new table or column), is
+      ahead of the Pi, or is too far behind. On a Pi 1 it takes ~25 minutes for 1 GB and slows the
+      5-minute runs meanwhile, so it isn't scheduled by default. The incremental can't see edits to
+      old rows; after changing old rows by hand, run backup_db.py --full.
 
 The server needs ssh access for config['remote']['user'], plus sqlite3 and rsync. With sqlite3 3.43
 or newer there, readings are copied bit-exact; older versions can be off in the last binary digit.
@@ -21,7 +23,7 @@ config:
     'remote': {'host': '192.168.2.25', 'user': '...', 'path': '/backups/redcamp/'},
     'backup': {                  # optional; these are the defaults
         'minute': 17,            # hourly run at HH:17, between the 5-minute runs
-        'snapshot_weekday': 6,   # 0 = Monday ... 6 = Sunday; None = only when needed
+        'snapshot_weekday': None,  # 0 = Monday ... 6 = Sunday for a weekly one; None = only when needed
         'snapshot_hour': 4,
         'bwlimit_kbps': 2000,    # rsync --bwlimit for the snapshot copy; 0 = no limit
         'alert_after_failures': 3,
@@ -56,7 +58,7 @@ SCHEMA_SQL = ("SELECT type || char(31) || name || char(31) || coalesce(sql, '') 
 # curve25519 instead of OpenSSH 9's default sntrup761 hybrid, which takes ~15 s of CPU on a Pi 1.
 SSH_OPTIONS = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=30', '-o', 'ServerAliveInterval=30',
                '-o', 'KexAlgorithms=curve25519-sha256,curve25519-sha256@libssh.org']
-DEFAULTS = {'minute': 17, 'snapshot_weekday': 6, 'snapshot_hour': 4, 'bwlimit_kbps': 2000,
+DEFAULTS = {'minute': 17, 'snapshot_weekday': None, 'snapshot_hour': 4, 'bwlimit_kbps': 2000,
             'alert_after_failures': 3}
 
 

@@ -225,7 +225,11 @@ class BackupJobTest(unittest.TestCase):
         self.assertIn('Recovered', email.call_args[0][0][0])
         self.assertEqual(self.logged[-1], 'backup: sent 1 readings')
 
+    def test_no_scheduled_snapshot_by_default(self):
+        self.assertFalse(backup_db.isSnapshotTime(datetime(2026, 12, 6, 4, 17)))
+
     def test_scheduled_snapshot(self):
+        support.reset_config(backup={'snapshot_weekday': 6})
         with mock.patch.object(backup_db, 'backup', return_value='ok') as run:
             self.job.run(datetime(2026, 12, 6, 4, 17))    # Sunday 04:17
             self.job.run(datetime(2026, 12, 6, 5, 17))
