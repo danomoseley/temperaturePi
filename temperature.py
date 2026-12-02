@@ -8,6 +8,7 @@ import re
 import smtplib
 import sqlite3
 import subprocess
+import threading
 import time
 from config import config
 from subprocess import getstatusoutput
@@ -17,6 +18,10 @@ from thermostat import runThermostat
 
 # Where the kernel exposes 1-wire probes. Tests point this at a temp directory of fake probes.
 W1_DEVICES_DIR = '/sys/bus/w1/devices'
+
+# Held while reading probes, so the daemon's 10-second reads and the 5-minute job don't interleave
+# (a bulk conversion touches every probe on the bus).
+W1_LOCK = threading.Lock()
 
 def loadW1Modules():
     modules = open('/proc/modules').read()
@@ -132,17 +137,28 @@ def incrementDailyHeatingMinutes(sensor_id):
                     (sensor_id,))
         conn.commit()
 
+def _writeTrigger(trigger):
+    """Write the bulk-conversion trigger. Directly if allowed (the daemon's systemd unit grants the
+    pi user write access, since sudo every 10 s would flood the auth log), else via sudo."""
+    # The newline matters: without it the kernel ignores the write but still reports success.
+    try:
+        with open(trigger, 'w') as f:
+            f.write('trigger\n')
+        return True
+    except PermissionError:
+        pass
+    result = subprocess.run(['sudo', '-n', 'tee', trigger], input='trigger\n', capture_output=True,
+                            text=True, timeout=10)
+    return result.returncode == 0
+
 def bulkConvert():
     """Start a temperature conversion on every probe at once (~0.75 s total instead of 0.75 s per
-    probe). Needs root to write the trigger, hence sudo. Returns True when the values are ready."""
+    probe). Returns True when the values are ready. Call with W1_LOCK held."""
     trigger = os.path.join(W1_DEVICES_DIR, 'w1_bus_master1', 'therm_bulk_read')
     if not os.path.exists(trigger):
         return False
     try:
-        # The newline matters: without it the kernel ignores the write but still reports success.
-        result = subprocess.run(['sudo', '-n', 'tee', trigger], input='trigger\n', capture_output=True,
-                                text=True, timeout=10)
-        if result.returncode != 0:
+        if not _writeTrigger(trigger):
             return False
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
@@ -194,63 +210,64 @@ def readSensors():
     temps = ['NaN'] * (max(rrd_orders) if rrd_orders else 0)
 
     loadW1Modules()
-    bulk = bulkConvert()
+    with W1_LOCK:
+        bulk = bulkConvert()
 
-    present = set()
-    for file_path in sorted(glob.glob(os.path.join(W1_DEVICES_DIR, '28-*'))):
-        sensor_id = os.path.basename(file_path)
-        present.add(sensor_id)
-        if sensor_id not in config['temp_sensors']:
-            print("%s not found in config, skipping" % sensor_id)
-            continue
-        sensor_config = config['temp_sensors'][sensor_id]
-        # Per-sensor limits, e.g. 'max_f': 250 for a stove probe. Defaults match the old fixed range.
-        min_f = sensor_config.get('min_f', -100)
-        max_f = sensor_config.get('max_f', 120)
+        present = set()
+        for file_path in sorted(glob.glob(os.path.join(W1_DEVICES_DIR, '28-*'))):
+            sensor_id = os.path.basename(file_path)
+            present.add(sensor_id)
+            if sensor_id not in config['temp_sensors']:
+                print("%s not found in config, skipping" % sensor_id)
+                continue
+            sensor_config = config['temp_sensors'][sensor_id]
+            # Per-sensor limits, e.g. 'max_f': 250 for a stove probe. Defaults match the old fixed range.
+            min_f = sensor_config.get('min_f', -100)
+            max_f = sensor_config.get('max_f', 120)
 
-        temp_f = None
-        reason = None
-        for attempt in range(5):
-            if attempt:
-                time.sleep(2)
-            try:
-                if bulk and attempt == 0:
-                    temp_f, reason = readW1Temperature(file_path)
-                else:
-                    temp_f, reason = readW1Sensor(file_path + '/w1_slave')
-            except (OSError, ValueError) as e:
-                temp_f, reason = None, str(e)
-            if temp_f is not None and not (min_f < temp_f < max_f):
-                reason = 'reading %.1f outside %s to %s' % (temp_f, min_f, max_f)
-                temp_f = None
-            if temp_f is not None:
-                break
+            temp_f = None
+            reason = None
+            for attempt in range(5):
+                if attempt:
+                    time.sleep(2)
+                try:
+                    if bulk and attempt == 0:
+                        temp_f, reason = readW1Temperature(file_path)
+                    else:
+                        temp_f, reason = readW1Sensor(file_path + '/w1_slave')
+                except (OSError, ValueError) as e:
+                    temp_f, reason = None, str(e)
+                if temp_f is not None and not (min_f < temp_f < max_f):
+                    reason = 'reading %.1f outside %s to %s' % (temp_f, min_f, max_f)
+                    temp_f = None
+                if temp_f is not None:
+                    break
 
-        # One bad read that a retry fixes is normal on a long 1-wire bus; only alert if all 5 fail.
-        if temp_f is None:
-            alerts['read_failed:%s' % sensor_id] = '%s sensor %s: 5 failed reads, last: %s' % (
-                sensor_config['name'], sensor_id, reason)
-            continue
+            # One bad read that a retry fixes is normal on a long 1-wire bus; only alert if all 5 fail.
+            if temp_f is None:
+                alerts['read_failed:%s' % sensor_id] = '%s sensor %s: 5 failed reads, last: %s' % (
+                    sensor_config['name'], sensor_id, reason)
+                continue
 
-        addTemp(sensor_id, temp_f)
-        data[sensor_config['ds_name']] = temp_f
-        if sensor_config.get("thermostat_enabled", False):
-            thermostat_data.append({'sensor_config':sensor_config, 'current_temp_f':temp_f})
-        if 'rrd_order' in sensor_config:
-            temps[sensor_config['rrd_order']-1] = temp_f
+            addTemp(sensor_id, temp_f)
+            data[sensor_config['ds_name']] = temp_f
+            if sensor_config.get("thermostat_enabled", False):
+                thermostat_data.append({'sensor_config':sensor_config, 'current_temp_f':temp_f})
+            if 'rrd_order' in sensor_config:
+                temps[sensor_config['rrd_order']-1] = temp_f
 
-        threshold = sensor_config.get('alert_threshold')
-        if threshold:
-            threshold = float(threshold)
-            key = 'below_threshold:%s' % sensor_id
-            # Once alerting, stay in alert until it's back above threshold + hysteresis,
-            # so a reading hovering at the threshold doesn't send alert/recovered pairs all night.
-            limit = threshold + hysteresis if key in active_alerts else threshold
-            if temp_f < limit:
-                if temp_f < threshold:
-                    alerts[key] = "%s current temp %.1f is below threshold of %s" % (sensor_config['name'], temp_f, threshold)
-                else:
-                    alerts[key] = "%s current temp %.1f, back above %s but not yet %s" % (sensor_config['name'], temp_f, threshold, threshold + hysteresis)
+            threshold = sensor_config.get('alert_threshold')
+            if threshold:
+                threshold = float(threshold)
+                key = 'below_threshold:%s' % sensor_id
+                # Once alerting, stay in alert until it's back above threshold + hysteresis,
+                # so a reading hovering at the threshold doesn't send alert/recovered pairs all night.
+                limit = threshold + hysteresis if key in active_alerts else threshold
+                if temp_f < limit:
+                    if temp_f < threshold:
+                        alerts[key] = "%s current temp %.1f is below threshold of %s" % (sensor_config['name'], temp_f, threshold)
+                    else:
+                        alerts[key] = "%s current temp %.1f, back above %s but not yet %s" % (sensor_config['name'], temp_f, threshold, threshold + hysteresis)
 
     for x, missing_sensor_config in config['temp_sensors'].items():
         if x not in present and not missing_sensor_config.get('disabled', False):
