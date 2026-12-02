@@ -25,7 +25,7 @@
     * { box-sizing: border-box; }
     body {
       margin: 0; background: var(--bg); color: var(--fg);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; font-size: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; font-size: 17px;
     }
     a { color: var(--link); }
     .page { width: 100%; max-width: 1127px; margin: 0 auto; padding: 12px 16px 40px; }
@@ -54,6 +54,9 @@
     table.legend th:first-child { text-align: left; }
     table.legend td { text-align: right; padding: 3px 4px; white-space: nowrap; }
     table.legend td.name { text-align: left; cursor: pointer; user-select: none; white-space: normal; }
+    /* swatch stays beside the name when a long name wraps */
+    table.legend td.name > div { display: flex; align-items: center; }
+    table.legend td.name .swatch { flex: none; }
     table.legend tr.off td { opacity: 0.4; }
     .swatch { display: inline-block; width: 0.75em; height: 0.75em; border-radius: 2px; vertical-align: middle;
               margin-right: 6px; position: relative; top: -1px; }
@@ -64,8 +67,12 @@
     @media (max-width: 520px) {
       .page { padding-left: 10px; padding-right: 10px; }
       .card { padding: 10px 8px 6px; }
+      body { font-size: 18px; }
       .card h3 { font-size: 1.3em; }
       table.legend { font-size: 1.15em; }
+      table.legend th, table.legend td { padding: 3px 0 3px 10px; }
+      table.legend td.name { padding-left: 0; }
+      table.legend .u { display: none; }
     }
   </style>
 </head>
@@ -108,7 +115,8 @@
     return (sameDay ? timeFmt : dateTimeFmt).format(new Date(ts * 1000));
   }
 
-  function fmtVal(v, d) { return v == null ? '–' : v.toFixed(d.decimals) + d.unit; }
+  // The unit is wrapped so phones can hide it in the legend (the axis label already says it).
+  function fmtVal(v, d) { return v == null ? '–' : v.toFixed(d.decimals) + (d.unit ? `<span class="u">${d.unit}</span>` : ''); }
 
   function stats(values) {
     let min = Infinity, max = -Infinity, sum = 0, n = 0, last = null;
@@ -141,15 +149,18 @@
       const st = c.stats[i];
       const cur = hovering ? s.values[idx] : st.last;
       html += `<tr class="${c.hidden.has(i) ? 'off' : ''}" data-i="${i}">` +
-        `<td class="name"><span class="swatch" style="background:${s.color || '#888'}"></span>${s.name}</td>` +
+        `<td class="name"><div><span class="swatch" style="background:${s.color || '#888'}"></span><span>${s.name}</span></div></td>` +
         `<td>${fmtVal(cur, d)}</td><td>${fmtVal(st.min, d)}</td><td>${fmtVal(st.max, d)}</td>` +
         `<td class="avg">${fmtVal(st.avg, d)}</td></tr>`;
     });
     table.innerHTML = html;
   }
 
-  function plotHeight() { return window.innerWidth < 520 ? 260 : 340; }
-  function axisFont() { return '14px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif'; }
+  function plotHeight() { return window.innerWidth < 520 ? 280 : 360; }
+  function axisFont() {
+    const px = Math.round(parseFloat(getComputedStyle(document.body).fontSize) * 0.9);
+    return px + 'px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
+  }
 
   function draw(c) {
     const d = c.data;
@@ -179,7 +190,7 @@
         axes: [
           axis,
           Object.assign({}, axis, {
-            label: d.label, size: 64, labelSize: 24,
+            label: d.label, size: 70, labelSize: 26,
             values: (u, vals) => vals.map(v => v.toFixed(d.decimals > 1 ? 2 : (Math.abs(v) < 10 && v % 1 ? 1 : 0))),
           }),
         ],
