@@ -24,11 +24,11 @@ CHARTS = [
     {'id': 'humidity', 'rrd': 'humidity.rrd', 'sensors': 'humidity_sensors', 'title': 'Humidity',
      'label': 'Relative Humidity (%)', 'unit': '%', 'decimals': 1, 'site_prefix': True},
     {'id': 'wind_speed', 'rrd': 'wind_speed.rrd', 'sensors': 'wind_speed_sensors', 'title': 'Wind Speed',
-     'label': 'Wind Speed (m/s)', 'unit': '', 'decimals': 1, 'site_prefix': False, 'lake': True},
+     'label': 'Wind Speed (m/s)', 'unit': ' m/s', 'decimals': 1, 'site_prefix': False, 'lake': True},
     {'id': 'pressure', 'rrd': 'pressure.rrd', 'sensors': 'pressure_sensors', 'title': 'Air Pressure',
      'label': 'Air Pressure (Inches)', 'unit': '"', 'decimals': 2, 'site_prefix': True},
     {'id': 'radon', 'rrd': 'radon.rrd', 'sensors': 'radon_sensors', 'title': 'Radon',
-     'label': 'Radon (pCi/L)', 'unit': '', 'decimals': 1, 'site_prefix': True, 'radon': True},
+     'label': 'Radon (pCi/L)', 'unit': ' pCi/L', 'decimals': 1, 'site_prefix': True, 'radon': True},
 ]
 
 RANGES = {'day': '-1d', 'week': '-1w', 'month': '-1m', 'year': '-1y'}
