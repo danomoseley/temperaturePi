@@ -56,6 +56,24 @@ class MqttPublishTest(unittest.TestCase):
             self.process()
         self.stubs['graphs'].createGraphs.assert_called()
 
+    def test_daemon_publish_function_used_instead_of_mosquitto_pub(self):
+        published = []
+        with mock.patch('subprocess.run') as run, mock.patch('builtins.print'):
+            self.ug.process(create_weekly=False, create_monthly=False, create_yearly=False,
+                            process_radon_sensors=False, s3=mock.Mock(),
+                            publish=lambda t, p: published.append((t, p)) or True)
+        run.assert_not_called()
+        self.assertEqual(published[0][0], 'temperaturePi/test_camp/sensors')
+        self.stubs['boto3'].client.assert_not_called()   # the daemon's client was used
+
+    def test_daemon_publish_failure_does_not_stop_the_run(self):
+        with mock.patch('builtins.print') as printed:
+            self.ug.process(create_weekly=False, create_monthly=False, create_yearly=False,
+                            process_radon_sensors=False, s3=mock.Mock(), publish=lambda t, p: False)
+        self.stubs['graphs'].createGraphs.assert_called()
+        self.assertIn('MQTT publish failed - not connected to broker.invalid',
+                      [c.args[0] for c in printed.call_args_list])
+
     def test_payload_with_quote_is_one_argument(self):
         ok = subprocess.CompletedProcess([], 0, '', '')
         with mock.patch('subprocess.run', return_value=ok) as run, mock.patch('builtins.print'):

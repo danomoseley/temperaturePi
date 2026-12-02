@@ -67,7 +67,13 @@ def uploadPngGraphs(s3, DIR, s3_bucket, start_time, process_radon_sensors, creat
         toc = time.perf_counter()
         print(f"Extra graph uploads took {toc - tic:0.4f} seconds")
 
-def process(create_weekly=None, create_monthly=None, create_yearly=None, process_radon_sensors=None, create_radon_extras=None):
+def siteSlug():
+    return config['site_display_name'].lower().replace(' ', '_')
+
+def process(create_weekly=None, create_monthly=None, create_yearly=None, process_radon_sensors=None,
+            create_radon_extras=None, s3=None, publish=None):
+    """One 5-minute run. The daemon passes its long-lived S3 client and MQTT publish(topic, payload)
+    function; run standalone, this creates a client and publishes with mosquitto_pub."""
     DIR = os.path.dirname(os.path.realpath(__file__))
     overall_tic = time.perf_counter()
 
@@ -116,15 +122,19 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
         print(f"Lake Temp processing took {toc - tic:0.4f} seconds")
 
     if 'mqtt' in config and 'host' in config['mqtt']:
-        site_slug = config['site_display_name'].lower().replace(' ', '_')
-        # Argument list, not a shell string, so quotes in the JSON can't break the command.
+        topic = 'temperaturePi/%s/sensors' % siteSlug()
         # A failed publish (broker down) is printed and the run carries on to the graphs and upload.
         try:
-            command = ['/usr/bin/mosquitto_pub', '-t', 'temperaturePi/%s/sensors' % site_slug,
-                       '-h', config['mqtt']['host'], '-m', json.dumps(data)]
-            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
-            if result.returncode != 0:
-                errors.append('MQTT publish failed - %d - %s' % (result.returncode, result.stderr.strip()))
+            payload = json.dumps(data)
+            if publish is not None:
+                if not publish(topic, payload):
+                    errors.append('MQTT publish failed - not connected to %s' % config['mqtt']['host'])
+            else:
+                # Argument list, not a shell string, so quotes in the JSON can't break the command.
+                command = ['/usr/bin/mosquitto_pub', '-t', topic, '-h', config['mqtt']['host'], '-m', payload]
+                result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+                if result.returncode != 0:
+                    errors.append('MQTT publish failed - %d - %s' % (result.returncode, result.stderr.strip()))
         except (OSError, subprocess.TimeoutExpired, TypeError, ValueError) as e:
             errors.append('MQTT publish failed - %s' % e)
 
@@ -148,7 +158,8 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
     data_files, export_errors = export_data.exportData(ranges)
     errors.extend(export_errors)
     # One S3 client for everything: creating one takes several seconds on a Pi 1.
-    s3 = boto3.client('s3')
+    if s3 is None:
+        s3 = boto3.client('s3')
     errors.extend(export_data.uploadData(data_files, s3, s3_bucket))
     toc = time.perf_counter()
     print(f"Data export and upload ({', '.join(ranges)}) took {toc - tic:0.4f} seconds")
