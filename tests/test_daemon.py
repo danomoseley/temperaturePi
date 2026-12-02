@@ -188,5 +188,13 @@ class MqttConnectionTest(unittest.TestCase):
         self.client.disconnect.assert_called_once()
 
 
+class BackupScheduleTest(unittest.TestCase):
+    def test_seconds_until_minute(self):
+        self.assertEqual(daemon.secondsUntilMinute(datetime(2026, 12, 2, 10, 15, 30), 17), 90)
+        self.assertEqual(daemon.secondsUntilMinute(datetime(2026, 12, 2, 10, 17, 0), 17), 3600)
+        self.assertEqual(daemon.secondsUntilMinute(datetime(2026, 12, 2, 10, 17, 1), 17), 3599)
+        self.assertEqual(daemon.secondsUntilMinute(datetime(2026, 12, 2, 10, 50, 0), 17), 27 * 60)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -225,6 +225,13 @@ config = {
             {'serial': '28-01131b80cb5f', 'key': 'woodstove', 'null_on_error': True},
         ],
     },
+    # Backups of database/ and config.py (backup_db.py, run hourly by the daemon). The server needs
+    # this Pi's ssh key, plus sqlite3 and rsync.
+    'remote': {'host': '192.168.1.2', 'user': 'temperaturePi', 'path': '/backups/mysite/'},
+    # Optional; these are the defaults. snapshot_weekday: 0 = Monday ... 6 = Sunday, None = only
+    # when the server copy needs one (missing, damaged, or a schema change).
+    'backup': {'minute': 17, 'snapshot_weekday': 6, 'snapshot_hour': 4, 'bwlimit_kbps': 2000,
+               'alert_after_failures': 3},
     # Folder in the bucket when several sites share one, e.g. 'quest/'. Default: bucket root.
     's3_prefix': '',
     # PNG graphs: True = all (default), False = none, or a list to keep, e.g. for a phone widget.

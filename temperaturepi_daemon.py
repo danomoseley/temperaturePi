@@ -8,7 +8,9 @@ Replaces the 5-minute cron job (upload_graphs.py) and the separate 10-second rea
   - slow thread: at every 5-minute mark, the same run upload_graphs.py does (sensors -> DB/RRD/alerts,
     MQTT, chart data, PNGs), with the modules loaded and the S3 client created once; hourly, the
     offline-buoy check that check_buoy_status.py did from cron.
-Both threads share temperature.W1_LOCK so their 1-wire reads don't interleave.
+  - backup thread (when config['remote'] is set): hourly incremental backup and weekly snapshot of
+    database/ to the server (backup_db.py; was the hourly backup_db.py cron job).
+The threads share temperature.W1_LOCK so their 1-wire reads don't interleave.
 
 config['high_resolution'] (optional; without it only the slow thread runs):
     'interval_seconds': 10, 'heartbeat_seconds': 300,
@@ -25,6 +27,7 @@ import traceback
 from datetime import datetime
 
 from config import config
+import backup_db
 import lake_temp
 import temperature
 import upload_graphs
@@ -122,6 +125,18 @@ def slowLoop(s3, publish, stop):
         runSlowJob(s3, publish)
 
 
+def secondsUntilMinute(now, minute):
+    """Seconds from now (a datetime) to the next HH:minute:00."""
+    seconds = ((minute - now.minute) % 60) * 60 - now.second - now.microsecond / 1e6
+    return seconds if seconds > 0 else seconds + 3600
+
+
+def backupLoop(job, stop):
+    minute = backup_db.settings()['minute']
+    while not stop.wait(secondsUntilMinute(datetime.now(), minute)):
+        job.run(datetime.now())
+
+
 def main():
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -143,14 +158,19 @@ def main():
         topic = 'temperaturePi/%s/sensors_high_resolution' % upload_graphs.siteSlug()
         threads.append(threading.Thread(target=fastLoop, args=(HighResolution(settings, publish, topic), stop),
                                         name='fast', daemon=True))
+    remote = backup_db.remoteFromConfig()
+    if remote:
+        threads.append(threading.Thread(target=backupLoop, args=(backup_db.BackupJob(remote, log), stop),
+                                        name='backup', daemon=True))
     for t in threads:
         t.start()
     log('temperaturePi daemon running: %s' % ', '.join(t.name for t in threads))
 
     stop.wait()
     log('stopping')
-    for t in threads:
-        t.join(timeout=120)   # let a 5-minute run in progress finish its writes
+    deadline = time.monotonic() + 120   # let a 5-minute run in progress finish its writes; systemd
+    for t in threads:                    # stops waiting at TimeoutStopSec=150. A snapshot cut short
+        t.join(timeout=max(0, deadline - time.monotonic()))   # leaves the server copy as it was.
     if mqtt:
         mqtt.close()
 

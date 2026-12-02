@@ -1,43 +1,5 @@
-# upload_graphs.py and the hourly buoy check now run inside the daemon (systemd/temperaturePi.service);
-# use these two cron lines only without it:
+# The 5-minute run, the hourly buoy check and the hourly backup now run inside the daemon
+# (systemd/temperaturePi.service); use these cron lines only without it:
 #*/5 * * * * /home/pi/venv/temperaturePi/bin/python3 /home/pi/temperaturePi/upload_graphs.py 2>&1 | /usr/bin/logger -t temperaturePi-upload_graphs
 #0 * * * * /home/pi/venv/temperaturePi/bin/python3 /home/pi/temperaturePi/check_buoy_status.py 2>&1 | /usr/bin/logger -t temperaturePi-check_buoy_status
-18 * * * * /home/pi/venv/temperaturePi/bin/python3 /home/pi/temperaturePi/backup_db.py 2>&1 | /usr/bin/logger -t temperaturePi-backup_db
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-~                                                                                                                                                                      
-"/tmp/crontab.2CTBvZ/crontab" 5L, 610B                                                                                                               1,1           All
+#17 * * * * /home/pi/venv/temperaturePi/bin/python3 /home/pi/temperaturePi/backup_db.py 2>&1 | /usr/bin/logger -t temperaturePi-backup_db
