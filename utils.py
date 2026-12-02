@@ -2,6 +2,7 @@
 
 from config import config
 import json
+import re
 import smtplib
 import threading
 import time
@@ -135,6 +136,58 @@ DB_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'database', 
 # write gives up; sqlite3's default is 5.
 DB_TIMEOUT = 30
 
+# Schema changes: migrations/NNN_description.sql, applied in order when the database is opened.
+# PRAGMA user_version records the last one applied (0 = sensor_values_schema.sql as it was before
+# migrations existed). See migrations/README.md.
+MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'migrations')
+_MIGRATION_RE = re.compile(r'^(\d+)_[\w.-]+\.sql$')
+
+def migrations():
+    """[(version, path)] of migrations/NNN_*.sql, in order."""
+    found = {}
+    try:
+        names = os.listdir(MIGRATIONS_DIR)
+    except FileNotFoundError:
+        return []
+    for name in names:
+        m = _MIGRATION_RE.match(name)
+        if m:
+            version = int(m.group(1))
+            if version in found:
+                raise ValueError('two migrations numbered %d: %s, %s' % (version, os.path.basename(found[version]), name))
+            found[version] = os.path.join(MIGRATIONS_DIR, name)
+    return sorted(found.items())
+
+def latestSchemaVersion():
+    found = migrations()
+    return found[-1][0] if found else 0
+
+def migrationScript(version, path):
+    """The migration's SQL plus the user_version bump, for running inside a transaction."""
+    with open(path) as f:
+        sql = f.read()
+    return '%s\n;\nPRAGMA user_version = %d;\n' % (sql, version)
+
+def migrate(conn):
+    """Apply the migrations newer than the database's user_version, each in its own transaction (a
+    failing one changes nothing). Returns the versions applied."""
+    applied = []
+    current = conn.execute('PRAGMA user_version').fetchone()[0]
+    for version, path in migrations():
+        if version <= current:
+            continue
+        try:
+            conn.executescript('BEGIN;\n' + migrationScript(version, path) + 'COMMIT;\n')
+        except BaseException:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+        applied.append(version)
+    return applied
+
+def _hasSchema(conn):
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sensor_readings'").fetchone()
+
 class dbConnection(object):
     """The process-wide connection. The daemon keeps it open for days, so writes must go through
     dbWrite(): a failed commit left without a rollback keeps the write lock and locks everyone else out."""
@@ -144,6 +197,16 @@ class dbConnection(object):
         if cls.conn is None:
             cls.conn = sqlite3.connect(DB_PATH, timeout=DB_TIMEOUT)
             useWal(cls.conn)
+            if _hasSchema(cls.conn):    # a new database gets them from temperature.provisionDatabase()
+                try:
+                    for version in migrate(cls.conn):
+                        print('Applied database migration %d' % version, flush=True)
+                except Exception as e:
+                    # Keep recording readings with the old schema; email so someone fixes the migration.
+                    message = 'Database migration failed: %s' % e
+                    print(message + '\n' + traceback.format_exc(), flush=True)
+                    sendAlertEmail([message, 'Readings are still recorded; the migration is retried when '
+                                    'the service restarts.'])
 
         return cls.conn
 

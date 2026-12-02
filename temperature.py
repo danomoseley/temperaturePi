@@ -13,7 +13,7 @@ import time
 from config import config
 from subprocess import getstatusoutput
 from utils import processAlerts, getActiveAlertKeys, getExceptionInfo
-from utils import dbConnection, dbWrite
+from utils import dbConnection, dbWrite, migrate
 from thermostat import runThermostat
 
 # Where the kernel exposes 1-wire probes. Tests point this at a temp directory of fake probes.
@@ -37,6 +37,7 @@ def provisionDatabase():
         schema = f.read()
         conn = dbConnection()
         conn.executescript(schema)
+    migrate(conn)
     populateInitialSensorData()
 
 def populateInitialSensorData():
