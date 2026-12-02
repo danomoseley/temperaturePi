@@ -47,12 +47,11 @@ class BuildChartDataTest(unittest.TestCase):
         self.assertEqual([s['name'] for s in d['series']], ['Well Pipe', 'Bedroom'])
         self.assertEqual(d['series'][0]['values'], [40.0, None, None])
         self.assertEqual(d['series'][1]['values'], [65.0, 65.0, None])
-        self.assertEqual((d['start'], d['step'], d['generated'], d['site']), (1000, 300, 2000, 'Red Camp'))
+        self.assertEqual((d['start'], d['step'], d['generated'], d['title']), (1000, 300, 2000, 'Temperature'))
 
-    def test_no_site_prefix_for_lake(self):
+    def test_no_data_rows(self):
         lake = next(c for c in export_data.CHARTS if c['id'] == 'lake_temp')
         d = export_data.buildChartData(lake, 'day', self.sensors, xport_output(0, 300, []))
-        self.assertIsNone(d['site'])
         self.assertEqual([s['values'] for s in d['series']], [[], []])
 
     def test_pressure_keeps_two_decimals(self):

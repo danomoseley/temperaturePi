@@ -159,7 +159,6 @@
   function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
   const key = (chart, range) => `${chart}_${range.id}`;
 
-  function chartTitle(d) { return (d.site ? d.site + ' ' : '') + d.title; }
 
   const timeFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
   const dateTimeFmt = new Intl.DateTimeFormat('en-US',
@@ -309,7 +308,7 @@
     c.el.style.minHeight = '';
     if (!c.data || c.data.id !== d.id) c.nowWidth = undefined;   // other sensors: measure the legend again
     c.data = d;
-    c.el.querySelector('h3').textContent = chartTitle(d);
+    c.el.querySelector('h3').textContent = d.title;
     c.subText = 'Updated ' + fmtWhen(d.generated);
     c.el.querySelector('.sub').textContent = c.subText;
     draw();

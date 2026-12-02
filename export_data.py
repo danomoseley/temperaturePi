@@ -15,20 +15,20 @@ from config import config
 
 DIR = os.path.dirname(os.path.realpath(__file__))
 
-# In page order. site_prefix puts the site name in front of the title, as the PNG graphs do.
+# In page order.
 CHARTS = [
     {'id': 'temp', 'rrd': 'temp.rrd', 'sensors': 'temp_sensors', 'title': 'Temperature',
-     'label': 'Temperature (°F)', 'unit': '°', 'decimals': 1, 'site_prefix': True},
+     'label': 'Temperature (°F)', 'unit': '°', 'decimals': 1},
     {'id': 'lake_temp', 'rrd': 'lake_temp.rrd', 'sensors': 'lake_temp_sensors', 'title': 'Lake Temperature',
-     'label': 'Temperature (°F)', 'unit': '°', 'decimals': 1, 'site_prefix': False, 'lake': True},
+     'label': 'Temperature (°F)', 'unit': '°', 'decimals': 1, 'lake': True},
     {'id': 'humidity', 'rrd': 'humidity.rrd', 'sensors': 'humidity_sensors', 'title': 'Humidity',
-     'label': 'Relative Humidity (%)', 'unit': '%', 'decimals': 1, 'site_prefix': True},
+     'label': 'Relative Humidity (%)', 'unit': '%', 'decimals': 1},
     {'id': 'wind_speed', 'rrd': 'wind_speed.rrd', 'sensors': 'wind_speed_sensors', 'title': 'Wind Speed',
-     'label': 'Wind Speed (m/s)', 'unit': ' m/s', 'decimals': 1, 'site_prefix': False, 'lake': True},
+     'label': 'Wind Speed (m/s)', 'unit': ' m/s', 'decimals': 1, 'lake': True},
     {'id': 'pressure', 'rrd': 'pressure.rrd', 'sensors': 'pressure_sensors', 'title': 'Air Pressure',
-     'label': 'Air Pressure (Inches)', 'unit': '"', 'decimals': 2, 'site_prefix': True},
+     'label': 'Air Pressure (Inches)', 'unit': '"', 'decimals': 2},
     {'id': 'radon', 'rrd': 'radon.rrd', 'sensors': 'radon_sensors', 'title': 'Radon',
-     'label': 'Radon (pCi/L)', 'unit': ' pCi/L', 'decimals': 1, 'site_prefix': True, 'radon': True},
+     'label': 'Radon (pCi/L)', 'unit': ' pCi/L', 'decimals': 1, 'radon': True},
 ]
 
 RANGES = {'day': '-1d', 'week': '-1w', 'month': '-1m', 'year': '-1y'}
@@ -76,12 +76,10 @@ def buildChartData(chart, range_name, sensors, xp, now=None):
             'color': sensor.get('color'),
             'values': [None if v is None or v != v else round(v, decimals) for v in column],
         })
-    site = config.get('site_display_name')
     return {
         'id': chart['id'],
         'range': range_name,
         'title': chart['title'],
-        'site': site if chart['site_prefix'] and site else None,
         'label': chart['label'],
         'unit': chart['unit'],
         'decimals': decimals,
