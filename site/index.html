@@ -54,6 +54,7 @@
     .tile .n { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .tile .v { white-space: nowrap; }
     .tile .swatch { width: 0.65em; height: 0.65em; margin-right: 5px; }
+    .tile .more { color: var(--muted); font-size: 0.8em; line-height: 1.45; padding-left: calc(0.65em + 5px); }
 
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 8px;
@@ -143,6 +144,7 @@
   ];
   const DAY = RANGES[0];
   const STALE_SECONDS = 15 * 60;   // warn that the camp may be offline after this long without new data
+  const TILE_ROWS = 6;   // a tile with more readings (the lake's depths) shows the first few, "+N more" and the last
 
   let chartIds = [];        // from charts.json, in tile order
   const missing = new Set();  // charts listed but without data (not exported yet)
@@ -234,9 +236,13 @@
       if (!e) return `<button type="button" class="tile" data-chart="${id}" aria-pressed="${id === c.chart}"><div class="t">…</div></button>`;
       const d = e.data;
       newest = Math.max(newest, d.generated);
-      const rows = d.series.map(s =>
+      const row = s =>
         `<div class="r"><span class="n"><span class="swatch" style="background:${s.color || '#888'}"></span>${s.name}</span>` +
-        `<span class="v">${fmtVal(stats(s.values).last, d)}</span></div>`).join('');
+        `<span class="v">${fmtVal(stats(s.values).last, d)}</span></div>`;
+      const n = d.series.length;
+      const rows = n <= TILE_ROWS ? d.series.map(row).join('') :
+        d.series.slice(0, TILE_ROWS - 2).map(row).join('') +
+        `<div class="more">+${n - TILE_ROWS + 1} more</div>` + row(d.series[n - 1]);
       return `<button type="button" class="tile" data-chart="${id}" aria-pressed="${id === c.chart}">` +
              `<div class="t">${d.title}</div>${rows}</button>`;
     }).join('');
