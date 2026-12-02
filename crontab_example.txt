@@ -1,6 +1,7 @@
-# upload_graphs.py now runs inside the daemon (systemd/temperaturePi.service); run by cron only without it:
+# upload_graphs.py and the hourly buoy check now run inside the daemon (systemd/temperaturePi.service);
+# use these two cron lines only without it:
 #*/5 * * * * /home/pi/venv/temperaturePi/bin/python3 /home/pi/temperaturePi/upload_graphs.py 2>&1 | /usr/bin/logger -t temperaturePi-upload_graphs
-0 * * * * /home/pi/venv/temperaturePi/bin/python3 /home/pi/temperaturePi/check_buoy_status.py 2>&1 | /usr/bin/logger -t temperaturePi-check_buoy_status
+#0 * * * * /home/pi/venv/temperaturePi/bin/python3 /home/pi/temperaturePi/check_buoy_status.py 2>&1 | /usr/bin/logger -t temperaturePi-check_buoy_status
 18 * * * * /home/pi/venv/temperaturePi/bin/python3 /home/pi/temperaturePi/backup_db.py 2>&1 | /usr/bin/logger -t temperaturePi-backup_db
 ~                                                                                                                                                                      
 ~                                                                                                                                                                      

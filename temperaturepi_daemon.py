@@ -6,7 +6,8 @@ Replaces the 5-minute cron job (upload_graphs.py) and the separate 10-second rea
     them to temperaturePi/<site>/sensors_high_resolution when they change (and at least every
     heartbeat_seconds, so Home Assistant's expire_after doesn't trip).
   - slow thread: at every 5-minute mark, the same run upload_graphs.py does (sensors -> DB/RRD/alerts,
-    MQTT, chart data, PNGs), with the modules loaded and the S3 client created once.
+    MQTT, chart data, PNGs), with the modules loaded and the S3 client created once; hourly, the
+    offline-buoy check that check_buoy_status.py did from cron.
 Both threads share temperature.W1_LOCK so their 1-wire reads don't interleave.
 
 config['high_resolution'] (optional; without it only the slow thread runs):
@@ -21,8 +22,10 @@ import signal
 import threading
 import time
 import traceback
+from datetime import datetime
 
 from config import config
+import lake_temp
 import temperature
 import upload_graphs
 
@@ -89,12 +92,19 @@ class HighResolution:
         return False
 
 
-def runSlowJob(s3, publish):
-    """One 5-minute run; an exception is logged and the service carries on."""
+def runSlowJob(s3, publish, now=None):
+    """One 5-minute run; an exception is logged and the service carries on. The :00 run also checks
+    whether an offline lake buoy is back (was the hourly check_buoy_status.py cron job)."""
+    started = now or datetime.now()
     try:
         upload_graphs.process(s3=s3, publish=publish)
     except Exception:
         log('5-minute run failed:\n' + traceback.format_exc())
+    if started.minute < 5:
+        try:
+            lake_temp.checkBuoy()
+        except Exception:
+            log('buoy check failed:\n' + traceback.format_exc())
 
 
 def fastLoop(high_res, stop):

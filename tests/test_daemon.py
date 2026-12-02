@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime
 import sys
 import tempfile
 import types
@@ -125,14 +126,23 @@ class ScheduleAndIsolationTest(unittest.TestCase):
 
     def test_slow_job_passes_shared_client_and_publisher(self):
         s3, publish = object(), object()
-        with mock.patch.object(daemon.upload_graphs, 'process') as process:
-            daemon.runSlowJob(s3, publish)
+        with mock.patch.object(daemon.upload_graphs, 'process') as process, \
+             mock.patch.object(daemon.lake_temp, 'checkBuoy') as check:
+            daemon.runSlowJob(s3, publish, now=datetime(2026, 12, 2, 14, 20))
         process.assert_called_once_with(s3=s3, publish=publish)
+        check.assert_not_called()
+
+    def test_buoy_check_on_the_hour_even_if_the_run_failed(self):
+        with mock.patch.object(daemon.upload_graphs, 'process', side_effect=RuntimeError('boom')), \
+             mock.patch.object(daemon.lake_temp, 'checkBuoy') as check, mock.patch('builtins.print'):
+            daemon.runSlowJob(None, None, now=datetime(2026, 12, 2, 14, 0, 30))
+        check.assert_called_once()
 
     def test_slow_job_exception_is_logged_not_raised(self):
         with mock.patch.object(daemon.upload_graphs, 'process', side_effect=RuntimeError('boom')), \
+             mock.patch.object(daemon.lake_temp, 'checkBuoy'), \
              mock.patch('builtins.print') as printed:
-            daemon.runSlowJob(None, None)
+            daemon.runSlowJob(None, None, now=datetime(2026, 12, 2, 14, 20))
         self.assertIn('boom', printed.call_args.args[0])
 
     def test_fast_loop_survives_errors_and_stops(self):
