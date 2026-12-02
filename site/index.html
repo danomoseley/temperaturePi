@@ -36,12 +36,19 @@
     .media > iframe, .media > video, .media > img, .media > a > img {
       border: none; position: absolute; top: 0; left: 0; height: 100%; width: 100%; object-fit: cover; }
 
-    h2.range { font-size: 1.15em; margin: 28px 0 10px; color: var(--muted); font-weight: 600; }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 8px;
       padding: 12px 12px 8px; margin-bottom: 16px;
     }
-    .card h3 { margin: 0 0 2px; font-size: 1.2em; }
+    .card .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+                  gap: 6px 12px; margin-bottom: 2px; }
+    .card h3 { margin: 0; font-size: 1.2em; }
+    /* Day / Week / Month / Year switch */
+    .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; flex: none; }
+    .seg button { font: inherit; font-size: 0.85em; padding: 5px 12px; border: 0; margin: 0;
+                  background: transparent; color: var(--fg); cursor: pointer; }
+    .seg button + button { border-left: 1px solid var(--border); }
+    .seg button[aria-pressed="true"] { background: var(--link); color: var(--bg); }
     .card .sub { color: var(--muted); font-size: 0.85em; margin-bottom: 6px; min-height: 1.2em; }
     .card .stale { background: var(--warn-bg); color: var(--warn-fg); border-radius: 4px; padding: 4px 8px;
                    font-size: 0.85em; margin-bottom: 6px; }
@@ -69,10 +76,20 @@
       .card { padding: 10px 8px 6px; }
       body { font-size: 18px; }
       .card h3 { font-size: 1.3em; }
+      .seg button { padding: 7px 12px; }
       table.legend { font-size: 1.15em; }
       table.legend th, table.legend td { padding: 3px 0 3px 10px; }
       table.legend td.name { padding-left: 0; }
       table.legend .u { display: none; }
+    }
+    /* narrow phones: three-digit readings (the woodstove) would push the Avg column off screen */
+    @media (max-width: 420px) {
+      table.legend { font-size: 1em; }
+      table.legend th, table.legend td { padding-left: 8px; }
+    }
+    /* the narrowest phones: no room for the Avg column */
+    @media (max-width: 359px) {
+      table.legend .avg { display: none; }
     }
   </style>
 </head>
@@ -80,7 +97,8 @@
   <div class="page">
 {{header}}
     <div id="charts"></div>
-    <p class="hint">Drag across a chart to zoom, double-click to reset. Tap a name to hide or show it.</p>
+    <p class="hint">Switch a chart between day, week, month and year at its top right. Drag across a chart to zoom,
+      double-click to reset. Tap a name to hide or show it.</p>
   </div>
 
   <script>
@@ -89,22 +107,28 @@
   const TZ = {{timezone_json}};   // the site's time zone, whatever the viewer's
   const RANGES = [
     // refresh: how often to re-fetch; stale: when to warn that the camp may be offline (seconds)
-    { id: 'day',   heading: 'Last 24 hours', refresh: 60,   stale: 15 * 60 },
-    { id: 'week',  heading: 'Last week',     refresh: 600,  stale: 3 * 3600 },
-    { id: 'month', heading: 'Last month',    refresh: 600,  stale: 3 * 3600 },
-    { id: 'year',  heading: 'Last year',     refresh: 3600, stale: 2 * 86400 },
+    { id: 'day',   label: 'Day',   refresh: 60,   stale: 15 * 60 },
+    { id: 'week',  label: 'Week',  refresh: 600,  stale: 3 * 3600 },
+    { id: 'month', label: 'Month', refresh: 600,  stale: 3 * 3600 },
+    { id: 'year',  label: 'Year',  refresh: 3600, stale: 2 * 86400 },
   ];
 
-  const charts = [];   // { el, range, chartId, plot, data, hidden:Set, visible }
+  // One card per chart. range: the one shown; loaded[rangeId]: { data, at } once fetched;
+  // requested[rangeId]: when it was last fetched (ms), so a slow fetch isn't repeated.
+  const charts = [];   // { el, chartId, range, loaded, requested, plot, data, hidden:Set, visible }
+
+  // Each chart's range choice is remembered in this browser (and simply not, where storage is blocked).
+  function savedRange(chartId) {
+    try { return RANGES.find(r => r.id === localStorage.getItem('range:' + chartId)); } catch (e) { return null; }
+  }
+  function saveRange(chartId, range) {
+    try { localStorage.setItem('range:' + chartId, range.id); } catch (e) { /* ignore */ }
+  }
 
   function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 
-  function chartTitle(d) {
-    const site = d.site ? d.site + ' ' : '';
-    if (d.range === 'day') return `${site}${d.title} Last 24 Hours`;
-    const word = { week: 'Weekly', month: 'Monthly', year: 'Yearly' }[d.range];
-    return `${site}${word} ${d.title}`;
-  }
+  // The range shows on the card's switch, so the title doesn't repeat it.
+  function chartTitle(d) { return (d.site ? d.site + ' ' : '') + d.title; }
 
   const timeFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
   const dateTimeFmt = new Intl.DateTimeFormat('en-US',
@@ -129,14 +153,46 @@
     return n ? { last, min, max, avg: sum / n } : { last: null, min: null, max: null, avg: null };
   }
 
-  function buildCard(range, chartId) {
+  function buildCard(chartId) {
     const el = document.createElement('div');
     el.className = 'card';
-    el.innerHTML = '<h3></h3><div class="sub"></div><div class="stale" hidden></div>' +
+    el.innerHTML = '<div class="head"><h3></h3><div class="seg" role="group" aria-label="Time range">' +
+                   RANGES.map(r => `<button type="button" data-range="${r.id}">${r.label}</button>`).join('') +
+                   '</div></div><div class="sub"></div><div class="stale" hidden></div>' +
                    '<div class="plot"><div class="msg">Loading…</div></div><table class="legend"></table>';
-    const c = { el, range, chartId, plot: null, data: null, hidden: new Set(), visible: false, loadedAt: 0 };
+    const c = { el, chartId, range: savedRange(chartId) || RANGES[0], loaded: {}, requested: {},
+                plot: null, data: null, hidden: new Set(), visible: false };
+    markRange(c);
     charts.push(c);
     return c;
+  }
+
+  function markRange(c) {
+    c.el.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.range === c.range.id)));
+  }
+
+  // Show another range: at once if it was fetched before (refreshing it if it's old), else fetch it.
+  function setRange(c, range) {
+    if (range === c.range) return;
+    c.range = range;
+    saveRange(c.chartId, range);
+    markRange(c);
+    if (c.loaded[range.id]) {
+      show(c);
+      if (Date.now() - c.loaded[range.id].at > range.refresh * 1000) load(c);
+    } else {
+      showMessage(c, 'Loading…');
+      load(c);
+    }
+  }
+
+  function showMessage(c, text) {
+    if (c.plot) { c.plot.destroy(); c.plot = null; }
+    c.data = null;
+    c.el.querySelector('.plot').innerHTML = `<div class="msg">${text}</div>`;
+    c.el.querySelector('table.legend').innerHTML = '';
+    c.el.querySelector('.stale').hidden = true;
+    c.el.querySelector('.sub').textContent = '';
   }
 
   function renderLegend(c, idx) {
@@ -203,22 +259,31 @@
   }
 
   async function load(c) {
-    const url = `data/${c.chartId}_${c.range.id}.json`;
-    c.loadedAt = Date.now();
+    const range = c.range;   // the user may switch while this is in flight
+    const url = `data/${c.chartId}_${range.id}.json`;
+    c.requested[range.id] = Date.now();
+    let data;
     try {
       const res = await fetch(url, { cache: 'no-cache' });
       if (res.status === 404 || res.status === 403) {
         // Chart not exported at this site (e.g. radon off) or not generated yet.
-        if (!c.data) c.el.hidden = true;
+        if (!Object.keys(c.loaded).length) c.el.hidden = true;
+        else if (c.range === range && !c.loaded[range.id]) showMessage(c, 'No data for this range yet.');
         return;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      c.data = await res.json();
+      data = await res.json();
     } catch (e) {
-      if (!c.data) c.el.querySelector('.plot').innerHTML = `<div class="msg">Couldn't load this chart (${e.message}).</div>`;
+      if (c.range === range && !c.loaded[range.id]) showMessage(c, `Couldn't load this chart (${e.message}).`);
       return;
     }
+    c.loaded[range.id] = { data, at: Date.now() };
     c.el.hidden = false;
+    if (c.range === range) show(c);
+  }
+
+  function show(c) {
+    c.data = c.loaded[c.range.id].data;
     c.el.querySelector('h3').textContent = chartTitle(c.data);
     c.el.querySelector('.sub').textContent = 'Updated ' + fmtWhen(c.data.generated);
     const age = Date.now() / 1000 - c.data.generated;
@@ -244,44 +309,41 @@
       root.innerHTML = '<p class="hint">No chart data yet.</p>';
       return;
     }
-    for (const range of RANGES) {
-      const h = document.createElement('h2');
-      h.className = 'range';
-      h.textContent = range.heading;
-      root.appendChild(h);
-      for (const id of CHART_IDS) root.appendChild(buildCard(range, id).el);
-    }
+    for (const id of CHART_IDS) root.appendChild(buildCard(id).el);
 
-    // Legend clicks toggle a series.
     root.addEventListener('click', e => {
+      // Range switch
+      const button = e.target.closest('.seg button[data-range]');
+      if (button) {
+        const c = charts.find(x => x.el.contains(button));
+        setRange(c, RANGES.find(r => r.id === button.dataset.range));
+        return;
+      }
+      // Legend clicks toggle a series (kept when switching ranges: same sensors).
       const row = e.target.closest('tr[data-i]');
       if (!row) return;
       const c = charts.find(x => x.el.contains(row));
       const i = Number(row.dataset.i);
       c.hidden.has(i) ? c.hidden.delete(i) : c.hidden.add(i);
-      c.plot.setSeries(i + 1, { show: !c.hidden.has(i) });
+      if (c.plot) c.plot.setSeries(i + 1, { show: !c.hidden.has(i) });
       renderLegend(c, null);
     });
 
-    // Load charts when they come near the screen, so the week/month/year ones cost nothing until scrolled to.
+    // Load charts when they come near the screen; only the range each one shows.
     const io = new IntersectionObserver(entries => {
       for (const entry of entries) {
         const c = charts.find(x => x.el === entry.target);
         c.visible = entry.isIntersecting;
-        if (c.visible && !c.loadedAt) load(c);
+        if (c.visible && !c.requested[c.range.id]) load(c);
       }
     }, { rootMargin: '400px 0px' });
     charts.forEach(c => io.observe(c.el));
 
-    // Refresh what's on screen; catch up on everything when the tab comes back.
-    setInterval(() => {
-      const now = Date.now();
-      charts.forEach(c => {
-        if (c.visible && c.loadedAt && now - c.loadedAt > c.range.refresh * 1000 && !document.hidden) load(c);
-      });
-    }, 15000);
+    // Refresh what's on screen; catch up when the tab comes back.
+    const due = c => c.visible && c.requested[c.range.id] && Date.now() - c.requested[c.range.id] > c.range.refresh * 1000;
+    setInterval(() => { if (!document.hidden) charts.forEach(c => { if (due(c)) load(c); }); }, 15000);
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) charts.forEach(c => { if (c.visible && c.loadedAt) load(c); });
+      if (!document.hidden) charts.forEach(c => { if (c.visible && c.requested[c.range.id]) load(c); });
     });
 
     let resizeTimer;
