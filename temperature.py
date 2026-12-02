@@ -14,6 +14,16 @@ from utils import processAlerts, getActiveAlertKeys, getExceptionInfo
 from utils import dbConnection
 from thermostat import runThermostat
 
+# Where the kernel exposes 1-wire probes. Tests point this at a temp directory of fake probes.
+W1_DEVICES_DIR = '/sys/bus/w1/devices'
+
+def loadW1Modules():
+    modules = open('/proc/modules').read()
+    if 'w1_therm' not in modules:
+        getstatusoutput('sudo modprobe w1-therm')
+    if 'w1_gpio' not in modules:
+        getstatusoutput('sudo modprobe w1-gpio')
+
 def provisionDatabase():
     DIR = os.path.dirname(os.path.realpath(__file__))
     schema_filepath = os.path.join(DIR, 'sensor_values_schema.sql')
@@ -149,14 +159,10 @@ def readSensors():
     rrd_orders = [c['rrd_order'] for c in config['temp_sensors'].values() if 'rrd_order' in c]
     temps = ['NaN'] * (max(rrd_orders) if rrd_orders else 0)
 
-    modules = open('/proc/modules').read()
-    if 'w1_therm' not in modules:
-        getstatusoutput('sudo modprobe w1-therm')
-    if 'w1_gpio' not in modules:
-        getstatusoutput('sudo modprobe w1-gpio')
+    loadW1Modules()
 
     present = set()
-    for file_path in sorted(glob.glob('/sys/bus/w1/devices/28-*')):
+    for file_path in sorted(glob.glob(os.path.join(W1_DEVICES_DIR, '28-*'))):
         sensor_id = os.path.basename(file_path)
         present.add(sensor_id)
         if sensor_id not in config['temp_sensors']:
