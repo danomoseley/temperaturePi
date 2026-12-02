@@ -6,6 +6,7 @@ import smtplib
 import threading
 import time
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime
 import sys, os, traceback
 from subprocess import getstatusoutput
@@ -129,18 +130,32 @@ def getExceptionInfo(e):
     fdir = os.path.split(os.path.dirname(path))[1]
     return str(e)+'\n'+''.join(traceback.format_tb(exc_tb))
 
+DB_PATH = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'database', 'sensor_values.db')
+# Seconds to wait for another connection (a backup, an ad-hoc query) to release the database before a
+# write gives up; sqlite3's default is 5.
+DB_TIMEOUT = 30
+
 class dbConnection(object):
+    """The process-wide connection. The daemon keeps it open for days, so writes must go through
+    dbWrite(): a failed commit left without a rollback keeps the write lock and locks everyone else out."""
     conn = None
 
     def __new__(cls):
         if cls.conn is None:
-            cls._instance = super(dbConnection, cls).__new__(cls)
-            DIR = os.path.dirname(os.path.realpath(__file__))
-            db_filename = 'sensor_values.db'
-            db_filepath = os.path.join(DIR, 'database', db_filename)
-            cls.conn = sqlite3.connect(db_filepath)
+            cls.conn = sqlite3.connect(DB_PATH, timeout=DB_TIMEOUT)
 
         return cls.conn
+
+@contextmanager
+def dbWrite():
+    """with dbWrite() as cur: ... commits at the end, or rolls back if anything (the commit included) fails."""
+    conn = dbConnection()
+    try:
+        yield conn.cursor()
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
 
 def writeReadingsToRrd(rrd_filename, sensors_config, readings):
     errors = []

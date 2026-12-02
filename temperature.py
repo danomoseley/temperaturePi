@@ -13,7 +13,7 @@ import time
 from config import config
 from subprocess import getstatusoutput
 from utils import processAlerts, getActiveAlertKeys, getExceptionInfo
-from utils import dbConnection
+from utils import dbConnection, dbWrite
 from thermostat import runThermostat
 
 # Where the kernel exposes 1-wire probes. Tests point this at a temp directory of fake probes.
@@ -40,17 +40,15 @@ def provisionDatabase():
     populateInitialSensorData()
 
 def populateInitialSensorData():
-    conn = dbConnection()
-    cur = conn.cursor()
     for serial_code in config['temp_sensors']:
         sensor = config['temp_sensors'][serial_code]
         name = sensor['name']
-        cur.execute('INSERT INTO sensors \
-                        (serial_code, name) \
-                     VALUES \
-                        (?, ?)',
-                        (serial_code, name))
-        conn.commit()
+        with dbWrite() as cur:
+            cur.execute('INSERT INTO sensors \
+                            (serial_code, name) \
+                         VALUES \
+                            (?, ?)',
+                            (serial_code, name))
 
 def getSensorSerialCodeMap():
     sensors = {}
@@ -85,17 +83,15 @@ def getSensorBySerialCode(serial_code):
 
 def addTemp(serial_code, value):
     sensor = getSensorBySerialCode(serial_code)
-    conn = dbConnection()
-    cur = conn.cursor()
     if sensor is None:
         # A sensor that was added to config.py after the database was created.
-        cur.execute('INSERT INTO sensors (serial_code, name) VALUES (?, ?)',
-                        (serial_code, config['temp_sensors'][serial_code]['name']))
-        conn.commit()
+        with dbWrite() as cur:
+            cur.execute('INSERT INTO sensors (serial_code, name) VALUES (?, ?)',
+                            (serial_code, config['temp_sensors'][serial_code]['name']))
         sensor = getSensorBySerialCode(serial_code)
-    cur.execute('INSERT INTO sensor_readings (sensor_id, value) VALUES (?, ?)',
-                    (sensor['id'], value))
-    conn.commit()
+    with dbWrite() as cur:
+        cur.execute('INSERT INTO sensor_readings (sensor_id, value) VALUES (?, ?)',
+                        (sensor['id'], value))
 
     if sensor['id'] == 2 and config.get("daily_basement_heat_cost", False):
         logDailyHeatingMinutes(sensor['id'], value)
@@ -126,16 +122,13 @@ def getCurrentDailyHeatingMinutes(sensor_id):
 
 def incrementDailyHeatingMinutes(sensor_id):
     current_daily_heating_minutes = getCurrentDailyHeatingMinutes(sensor_id)
-    conn = dbConnection()
-    cur = conn.cursor()
-    if current_daily_heating_minutes:
-        cur.execute('UPDATE daily_heating_minutes set heat_minutes=? WHERE heat_date=date("now","localtime") and sensor_id=?;',
-                    (current_daily_heating_minutes+5, sensor_id,))
-        conn.commit()
-    else:
-        cur.execute('INSERT INTO daily_heating_minutes (heat_date, sensor_id, heat_minutes) VALUES (date("now","localtime"), ?, 5)',
-                    (sensor_id,))
-        conn.commit()
+    with dbWrite() as cur:
+        if current_daily_heating_minutes:
+            cur.execute('UPDATE daily_heating_minutes set heat_minutes=? WHERE heat_date=date("now","localtime") and sensor_id=?;',
+                        (current_daily_heating_minutes+5, sensor_id,))
+        else:
+            cur.execute('INSERT INTO daily_heating_minutes (heat_date, sensor_id, heat_minutes) VALUES (date("now","localtime"), ?, 5)',
+                        (sensor_id,))
 
 def _writeTrigger(trigger):
     """Write the bulk-conversion trigger. Directly if allowed (the daemon's systemd unit grants the

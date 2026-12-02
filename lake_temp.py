@@ -90,16 +90,14 @@ def getReadings():
         raise BuoyOfflineError("Lake temp connection timeout, buoy set to offline")
 
 def populateInitialSensorData():
-    conn = utils.dbConnection()
-    cur = conn.cursor()
     readings = getReadings()
     for serial_code in readings:
-        cur.execute('INSERT INTO sensors \
-                        (serial_code, name) \
-                     VALUES \
-                        (?, ?)',
-                        (serial_code, serial_code))
-        conn.commit()
+        with utils.dbWrite() as cur:
+            cur.execute('INSERT INTO sensors \
+                            (serial_code, name) \
+                         VALUES \
+                            (?, ?)',
+                            (serial_code, serial_code))
 
 def writeReadingsToDb(readings):
     for serial_code in readings:
