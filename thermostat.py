@@ -121,18 +121,18 @@ def runThermostat(thermostat_data):
             verbose_errors.append("Secondary smart plug: "+secondary_smart_plug.state)
 
         if sensors_calling_for_heat:
-            if heat_plug_state is 'OFF':
+            if heat_plug_state == 'OFF':
                 verbose_errors.append("Turning on heater")
                 heat_plug.turn_on()
             if secondary_smart_plug:
-                if is_day and heat_plug_state is 'ON' and secondary_smart_plug.state is 'OFF':
+                if is_day and heat_plug_state == 'ON' and secondary_smart_plug.state == 'OFF':
                     verbose_errors.append("Turning on secondary smart plug")
                     secondary_smart_plug.turn_on()
         elif sensors_satisfied == len(monitored_sensors):
-            if secondary_smart_plug and secondary_smart_plug.state is 'ON':
+            if secondary_smart_plug and secondary_smart_plug.state == 'ON':
                 verbose_errors.append("Turning off secondary smart plug")
                 secondary_smart_plug.turn_off()
-            elif heat_plug_state is 'ON':
+            elif heat_plug_state == 'ON':
                 verbose_errors.append("Turning off heater")
                 heat_plug.turn_off()
 
