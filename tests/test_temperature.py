@@ -121,7 +121,7 @@ class ReadSensorsTest(unittest.TestCase):
         with mock.patch('subprocess.run', return_value=ok) as run:
             data, alerts = temperature.readSensors()
         self.assertEqual(run.call_args.args[0][:3], ['sudo', '-n', 'tee'])
-        self.assertEqual(run.call_args.kwargs['input'], 'trigger')
+        self.assertEqual(run.call_args.kwargs['input'], 'trigger\n')
         self.assertEqual(alerts, {})
         self.assertAlmostEqual(data['well'], 41.0)
         self.assertAlmostEqual(data['woodstove'], 194.0)
@@ -134,6 +134,16 @@ class ReadSensorsTest(unittest.TestCase):
         self.assertEqual(alerts, {})
         self.assertAlmostEqual(data['bedroom'], 65, places=1)   # from w1_slave
         self.assertAlmostEqual(data['cellar'], 50, places=1)
+
+    def test_no_bulk_when_kernel_ignored_the_trigger(self):
+        # Flag still 0 after the write means no conversion happened (seen with a missing newline).
+        self.make_bus({'28-well': 5000})
+        with open(os.path.join(self.w1, 'w1_bus_master1', 'therm_bulk_read'), 'w') as f:
+            f.write('0\n')
+        with mock.patch('subprocess.run', return_value=mock.Mock(returncode=0)):
+            self.assertFalse(temperature.bulkConvert())
+            data, _ = temperature.readSensors()
+        self.assertAlmostEqual(data['well'], 40, places=1)   # w1_slave, not the stale temperature file
 
     def test_no_bulk_when_sudo_fails(self):
         self.make_bus({'28-well': 5000})

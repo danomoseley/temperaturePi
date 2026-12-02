@@ -139,16 +139,20 @@ def bulkConvert():
     if not os.path.exists(trigger):
         return False
     try:
-        result = subprocess.run(['sudo', '-n', 'tee', trigger], input='trigger', capture_output=True,
+        # The newline matters: without it the kernel ignores the write but still reports success.
+        result = subprocess.run(['sudo', '-n', 'tee', trigger], input='trigger\n', capture_output=True,
                                 text=True, timeout=10)
         if result.returncode != 0:
             return False
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             with open(trigger) as f:
-                if f.read().strip() != '-1':   # -1 = conversion still running
-                    return True
-            time.sleep(0.05)
+                state = f.read().strip()
+            if state == '1':      # conversion done, values ready
+                return True
+            if state != '-1':     # 0 = no bulk conversion happened
+                return False
+            time.sleep(0.05)      # -1 = still converting
     except (OSError, subprocess.TimeoutExpired):
         pass
     return False
