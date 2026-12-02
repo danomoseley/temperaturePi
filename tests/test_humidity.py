@@ -49,7 +49,7 @@ class HumidityMedianTest(unittest.TestCase):
             return (0, '') if cmd != 'ps aux' else (0, 'nothing here')
         with mock.patch.object(humidity, 'getstatusoutput', side_effect=fake):
             humidity.readHumiditySensors()
-        self.assertIn('sudo pigpiod', calls)
+        self.assertIn('sudo pigpiod -l -s 10', calls)
 
 
 if __name__ == '__main__':

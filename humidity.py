@@ -16,7 +16,7 @@ def readHumiditySensors():
 
     status, processes = getstatusoutput('ps aux')
     if not re.search("pigpiod", processes):
-        getstatusoutput('sudo pigpiod')
+        getstatusoutput('sudo pigpiod -l -s 10')
 
     sensor_readings = [None]*(len(config['humidity_sensors'])+1)
     data = {}
