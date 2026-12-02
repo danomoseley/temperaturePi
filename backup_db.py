@@ -14,7 +14,8 @@ corrupt copy on the server. Instead:
       rows), and instead of an incremental whenever the server copy is missing, fails quick_check,
       has a different schema (a new table or column), is ahead of the Pi, or is too far behind.
 
-The server needs ssh access for config['remote']['user'], plus sqlite3 and rsync.
+The server needs ssh access for config['remote']['user'], plus sqlite3 and rsync. With sqlite3 3.43
+or newer there, readings are copied bit-exact; older versions can be off in the last binary digit.
 
 config:
     'remote': {'host': '192.168.2.25', 'user': '...', 'path': '/backups/redcamp/'},

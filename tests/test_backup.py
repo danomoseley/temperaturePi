@@ -3,6 +3,7 @@
 The server commands are the real ones (sqlite3, rsync, sh); only ssh is replaced by running them
 locally, so these tests need the sqlite3 and rsync programs.
 """
+import math
 import os
 import shutil
 import sqlite3
@@ -267,9 +268,12 @@ class SqlLiteralTest(unittest.TestCase):
         self.assertEqual(backup_db.sqlLiteral("it's"), "'it''s'")
         self.assertEqual(backup_db.sqlLiteral(b'\x01\xff'), "X'01ff'")
         self.assertEqual(backup_db.sqlLiteral(float('inf')), '9e999')
+        # repr() is the shortest exact decimal; SQLite 3.43+ (the server parses the inserts) reads it
+        # back bit-exact, older versions (3.40 on the Pi) can be one unit in the last place off.
         conn = sqlite3.connect(':memory:')
-        for v in [0.1 + 0.2, 1e-300, -2.5, 12345678.9]:
-            self.assertEqual(conn.execute('SELECT ' + backup_db.sqlLiteral(v)).fetchone()[0], v)
+        for v in [0.1 + 0.2, 1e-300, -2.5, 12345678.9, 63.836600000000004]:
+            self.assertTrue(math.isclose(conn.execute('SELECT ' + backup_db.sqlLiteral(v)).fetchone()[0], v,
+                                         rel_tol=1e-15))
 
 
 if __name__ == '__main__':
