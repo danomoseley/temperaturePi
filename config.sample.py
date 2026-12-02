@@ -51,6 +51,14 @@ config = {
             'display_order': 6,
             'rrd_order': 4,
             'color': '#CC0000'
+        },
+        # A hot probe: no rrd_order, so it is saved to sensor_values.db and sent over MQTT but
+        # kept off temp.rrd and the temperature graph. max_f raises the default 120 F limit
+        # (min_f, default -100, works the same way).
+        '28-01131b80cb5f': {
+            'name': 'Woodstove',
+            'ds_name': 'woodstove',
+            'max_f': 250
         }
     },
     'humidity_sensors': {

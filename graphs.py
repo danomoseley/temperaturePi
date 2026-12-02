@@ -11,8 +11,8 @@ def createGraphs(daily=True, weekly=False, monthly=False, yearly=False, radon=Fa
     DIR = os.path.dirname(os.path.realpath(__file__))
 
     temp_sensors = config['temp_sensors']
-    sorted_temp_sensor_ids = sorted(temp_sensors, key=lambda key: temp_sensors[key]['display_order'])
-    sorted_temp_sensors = [temp_sensors[k] for k in sorted_temp_sensor_ids if not temp_sensors[k].get('disabled', False)]
+    sorted_temp_sensor_ids = sorted(temp_sensors, key=lambda key: temp_sensors[key].get('display_order', 999))
+    sorted_temp_sensors = [temp_sensors[k] for k in sorted_temp_sensor_ids if not temp_sensors[k].get('disabled', False) and 'rrd_order' in temp_sensors[k]]
 
     humidity_sensors = config['humidity_sensors']
     sorted_humidity_sensor_ids = sorted(humidity_sensors, key=lambda key: humidity_sensors[key]['display_order'])

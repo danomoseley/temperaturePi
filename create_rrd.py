@@ -6,7 +6,7 @@ from subprocess import getstatusoutput
 DIR = os.path.dirname(os.path.realpath(__file__))
 
 temp_sensors = config['temp_sensors']
-sorted_temp_sensor_ids = sorted(temp_sensors, key=lambda key: temp_sensors[key]['rrd_order'])
+sorted_temp_sensor_ids = sorted((k for k in temp_sensors if 'rrd_order' in temp_sensors[k]), key=lambda key: temp_sensors[key]['rrd_order'])
 sorted_temp_sensors = [temp_sensors[k] for k in sorted_temp_sensor_ids]
 
 humidity_sensors = config['humidity_sensors']

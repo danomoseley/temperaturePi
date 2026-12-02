@@ -59,6 +59,8 @@ def getSensorBySerialCode(serial_code):
                  FROM sensors WHERE deleted = 0 and serial_code = ?;',
                  (serial_code,))
     row = cur.fetchone()
+    if row is None:
+        return None
     return {
         'id': row[0],
         'serial_code': row[1],
@@ -69,6 +71,12 @@ def addTemp(serial_code, value):
     sensor = getSensorBySerialCode(serial_code)
     conn = dbConnection()
     cur = conn.cursor()
+    if sensor is None:
+        # A sensor that was added to config.py after the database was created.
+        cur.execute('INSERT INTO sensors (serial_code, name) VALUES (?, ?)',
+                        (serial_code, config['temp_sensors'][serial_code]['name']))
+        conn.commit()
+        sensor = getSensorBySerialCode(serial_code)
     cur.execute('INSERT INTO sensor_readings (sensor_id, value) VALUES (?, ?)',
                     (sensor['id'], value))
     conn.commit()
@@ -113,11 +121,29 @@ def incrementDailyHeatingMinutes(sensor_id):
                     (sensor_id,))
         conn.commit()
 
+def readW1Sensor(data_file_path):
+    """Read one DS18B20. Returns (temp_f, None) or (None, reason)."""
+    with open(data_file_path, 'r') as f:
+        line_1 = f.readline().rstrip()
+        line_2 = f.readline().rstrip()
+    if not line_1.endswith('YES'):
+        return None, 'CRC check failed (%s)' % (line_1.split()[-1] if line_1 else 'empty read')
+    temp_re = re.search(r"t=(-?\d+)$", line_2)
+    if not temp_re:
+        return None, 'no temperature in %r' % line_2
+    raw = int(temp_re.group(1))
+    if raw == 85000:
+        # 85.000 C is the chip's power-on value: it lost power or hasn't converted yet.
+        return None, 'power-on reset value (85.0 C)'
+    return (raw / 1000) * 9 / 5 + 32, None
+
 def readSensors():
     errors = []
     data = {}
-    temps = ['NaN']*len(config['temp_sensors'])
     thermostat_data = []
+
+    rrd_orders = [c['rrd_order'] for c in config['temp_sensors'].values() if 'rrd_order' in c]
+    temps = ['NaN'] * (max(rrd_orders) if rrd_orders else 0)
 
     modules = open('/proc/modules').read()
     if 'w1_therm' not in modules:
@@ -125,74 +151,67 @@ def readSensors():
     if 'w1_gpio' not in modules:
         getstatusoutput('sudo modprobe w1-gpio')
 
-    for file_path in glob.glob('/sys/bus/w1/devices/28-*'):
+    present = set()
+    for file_path in sorted(glob.glob('/sys/bus/w1/devices/28-*')):
         sensor_id = os.path.basename(file_path)
+        present.add(sensor_id)
         if sensor_id not in config['temp_sensors']:
-            errors.append("%s not found in config" % sensor_id)
+            print("%s not found in config, skipping" % sensor_id)
             continue
         sensor_config = config['temp_sensors'][sensor_id]
-        data_file_path = file_path+'/w1_slave'
-        failed_read_attempts = 0
-        while failed_read_attempts < 5:
-            f = open(data_file_path, 'r')
-            line_1 = f.readline().rstrip()
-            line_2 = f.readline().rstrip()
-            status_re = re.search("(\w*)$", line_1)
-            if status_re:
-                status_match = status_re.group(0)
-                status = (status_match == 'YES')
-                if status:
-                    temp_re = re.search("t=(-?\d*)$", line_2)
-                    if temp_re:
-                        temp_str = temp_re.group(1)
-                        temp_c = float(temp_str)/1000
-                        temp_f = (temp_c * 9/5) + 32
-                        if temp_f > -100 and temp_f < 120:
-                            addTemp(sensor_id, temp_f)
-                            data[sensor_config['ds_name']] = temp_f
-                            if sensor_config.get("thermostat_enabled", False):
-                                thermostat_data.append({'sensor_config':sensor_config, 'current_temp_f':temp_f})
-                            rrd_order = config['temp_sensors'][sensor_id]['rrd_order']
-                            temps[rrd_order-1] = temp_f
-                            if 'alert_threshold' in sensor_config and sensor_config['alert_threshold']:
-                                threshold = sensor_config['alert_threshold']
-                                if temp_f < threshold:
-                                    errors.append("%s current temp %s is below threshold of %s" % (sensor_config['name'], temp_f, threshold))
-                        else:
-                            errors.append("Ignoring erroneous temp: %d" % temp_f)
-                        break
-                    else:
-                        errors.append('Error matching temp in %s' % data_file_path)
-                else:
-                    errors.append('Error reading temp from %s sensor %s (%s)' % (sensor_config['name'], sensor_id, status_match))
-            else:
-                errors.append('Error matching status in %s' % data_file_path)
-            failed_read_attempts += 1
-            time.sleep(2)
-        if failed_read_attempts >= 5:
-            errors.append('5 failed read attempts for %s' % sensor_config['name'])
+        # Per-sensor limits, e.g. 'max_f': 250 for a stove probe. Defaults match the old fixed range.
+        min_f = sensor_config.get('min_f', -100)
+        max_f = sensor_config.get('max_f', 120)
 
-    if 'NaN' in temps:
-        working_sensors = [os.path.basename(x) for x in glob.glob('/sys/bus/w1/devices/28-*')]
-        missing_sensors = [x for x in config['temp_sensors'].keys() if x not in working_sensors]
-        for x in missing_sensors:
-            missing_sensor_config = config['temp_sensors'][x]
-            sensor_disabled = missing_sensor_config.get('disabled', False)
-            if not sensor_disabled:
-                errors.append('%s sensor missing' % missing_sensor_config['name'])
-    
-    DIR = os.path.dirname(os.path.realpath(__file__))
-    rrd_path = os.path.join(DIR, 'database', 'temp.rrd')
-    temp_values = ':'.join(map(str, temps))
-    command = '/usr/bin/rrdtool update %s N:%s' % (rrd_path, temp_values)
-    status, message = getstatusoutput(command)
-    if status != 0:
-        errors.append('Error running %s - %d - %s' % (command, status, message))
+        temp_f = None
+        reason = None
+        for attempt in range(5):
+            if attempt:
+                time.sleep(2)
+            try:
+                temp_f, reason = readW1Sensor(file_path + '/w1_slave')
+            except OSError as e:
+                temp_f, reason = None, str(e)
+            if temp_f is not None and not (min_f < temp_f < max_f):
+                reason = 'reading %.1f outside %s to %s' % (temp_f, min_f, max_f)
+                temp_f = None
+            if temp_f is not None:
+                break
+
+        # One bad read that a retry fixes is normal on a long 1-wire bus; only alert if all 5 fail.
+        if temp_f is None:
+            errors.append('%s sensor %s: 5 failed reads, last: %s' % (
+                sensor_config['name'], sensor_id, reason))
+            continue
+
+        addTemp(sensor_id, temp_f)
+        data[sensor_config['ds_name']] = temp_f
+        if sensor_config.get("thermostat_enabled", False):
+            thermostat_data.append({'sensor_config':sensor_config, 'current_temp_f':temp_f})
+        if 'rrd_order' in sensor_config:
+            temps[sensor_config['rrd_order']-1] = temp_f
+
+        threshold = sensor_config.get('alert_threshold')
+        if threshold and temp_f < float(threshold):
+            errors.append("%s current temp %.1f is below threshold of %s" % (sensor_config['name'], temp_f, threshold))
+
+    for x, missing_sensor_config in config['temp_sensors'].items():
+        if x not in present and not missing_sensor_config.get('disabled', False):
+            errors.append('%s sensor missing (%s)' % (missing_sensor_config['name'], x))
+
+    if temps:
+        DIR = os.path.dirname(os.path.realpath(__file__))
+        rrd_path = os.path.join(DIR, 'database', 'temp.rrd')
+        temp_values = ':'.join(map(str, temps))
+        command = '/usr/bin/rrdtool update %s N:%s' % (rrd_path, temp_values)
+        status, message = getstatusoutput(command)
+        if status != 0:
+            errors.append('Error running %s - %d - %s' % (command, status, message))
 
     if thermostat_data:
         thermostat_errors = runThermostat(thermostat_data)
         errors = errors + thermostat_errors
-    
+
     return (data, errors)
 
 def getDailySensorReadingMetrics():
