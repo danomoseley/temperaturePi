@@ -54,3 +54,7 @@
 - Populate crontab using crontab_example.txt as a guide
 - Profit
 
+
+### TESTS
+- `python3 -m unittest discover -s tests -t .` from the repo root
+- No hardware or extra packages needed: tests use a fake config, fake 1-wire probe files, an in-memory database and stubbed email, MQTT, rrdtool and smart plugs, so they also run on a laptop.
