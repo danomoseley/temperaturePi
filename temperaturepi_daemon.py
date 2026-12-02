@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""temperaturePi as one long-running service (systemd/temperaturePi.service).
+
+Replaces the 5-minute cron job (upload_graphs.py) and the separate 10-second reader script:
+  - fast thread: every few seconds, read the probes listed in config['high_resolution'] and publish
+    them to temperaturePi/<site>/sensors_high_resolution when they change (and at least every
+    heartbeat_seconds, so Home Assistant's expire_after doesn't trip).
+  - slow thread: at every 5-minute mark, the same run upload_graphs.py does (sensors -> DB/RRD/alerts,
+    MQTT, chart data, PNGs), with the modules loaded and the S3 client created once.
+Both threads share temperature.W1_LOCK so their 1-wire reads don't interleave.
+
+config['high_resolution'] (optional; without it only the slow thread runs):
+    'interval_seconds': 10, 'heartbeat_seconds': 300,
+    'sensors': [{'serial': '28-...', 'key': 'basement_heater'},
+                {'serial': '28-...', 'key': 'woodstove', 'null_on_error': True}]
+    A failed read leaves the key out of the message, or sends null with null_on_error.
+"""
+import json
+import os
+import signal
+import threading
+import time
+import traceback
+
+from config import config
+import temperature
+import upload_graphs
+
+SLOW_PERIOD = 300   # seconds; runs land on :00, :05, ... like the old cron job
+
+
+def log(message):
+    print(message, flush=True)
+
+
+def nextBoundary(now, period=SLOW_PERIOD):
+    """The next multiple of period (epoch seconds) after now."""
+    return (int(now) // period + 1) * period
+
+
+class HighResolution:
+    """The 10-second probe message (what read_higher_res_sensors.sh used to do)."""
+
+    def __init__(self, settings, publish, topic):
+        self.sensors = settings['sensors']
+        self.interval = settings.get('interval_seconds', 10)
+        self.heartbeat = settings.get('heartbeat_seconds', 300)
+        self.publish = publish
+        self.topic = topic
+        self.last_message = None
+        self.last_published = 0
+
+    def read(self):
+        """{serial: temp_f or None}, one attempt per probe (the next try is seconds away)."""
+        readings = {}
+        with temperature.W1_LOCK:
+            bulk = temperature.bulkConvert()
+            for sensor in self.sensors:
+                device = os.path.join(temperature.W1_DEVICES_DIR, sensor['serial'])
+                try:
+                    if bulk:
+                        temp_f, _ = temperature.readW1Temperature(device)
+                    else:
+                        temp_f, _ = temperature.readW1Sensor(os.path.join(device, 'w1_slave'))
+                except (OSError, ValueError):
+                    temp_f = None
+                readings[sensor['serial']] = temp_f
+        return readings
+
+    def message(self, readings):
+        parts = {}
+        for sensor in self.sensors:
+            temp_f = readings.get(sensor['serial'])
+            if temp_f is not None:
+                parts[sensor['key']] = round(temp_f, 1)
+            elif sensor.get('null_on_error'):
+                parts[sensor['key']] = None
+        return json.dumps(parts, separators=(',', ':'))
+
+    def step(self, now):
+        """Read and publish if changed or due. Returns True if a message went out."""
+        message = self.message(self.read())
+        if message == self.last_message and now - self.last_published < self.heartbeat:
+            return False
+        if self.publish(self.topic, message):
+            self.last_message = message
+            self.last_published = now
+            return True
+        return False
+
+
+def runSlowJob(s3, publish):
+    """One 5-minute run; an exception is logged and the service carries on."""
+    try:
+        upload_graphs.process(s3=s3, publish=publish)
+    except Exception:
+        log('5-minute run failed:\n' + traceback.format_exc())
+
+
+def fastLoop(high_res, stop):
+    while not stop.is_set():
+        started = time.monotonic()
+        try:
+            high_res.step(time.time())
+        except Exception:
+            log('high-resolution read failed:\n' + traceback.format_exc())
+        stop.wait(max(0.5, high_res.interval - (time.monotonic() - started)))
+
+
+def slowLoop(s3, publish, stop):
+    while not stop.wait(max(0, nextBoundary(time.time()) - time.time() + 1)):
+        runSlowJob(s3, publish)
+
+
+def main():
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+
+    mqtt = None
+    publish = None
+    if 'mqtt' in config and 'host' in config['mqtt']:
+        from mqtt_client import MqttConnection
+        mqtt = MqttConnection(config['mqtt']['host'], upload_graphs.siteSlug())
+        publish = mqtt.publish
+
+    import boto3
+    s3 = boto3.client('s3')
+
+    threads = [threading.Thread(target=slowLoop, args=(s3, publish, stop), name='slow', daemon=True)]
+    settings = config.get('high_resolution')
+    if settings and publish:
+        topic = 'temperaturePi/%s/sensors_high_resolution' % upload_graphs.siteSlug()
+        threads.append(threading.Thread(target=fastLoop, args=(HighResolution(settings, publish, topic), stop),
+                                        name='fast', daemon=True))
+    for t in threads:
+        t.start()
+    log('temperaturePi daemon running: %s' % ', '.join(t.name for t in threads))
+
+    stop.wait()
+    log('stopping')
+    for t in threads:
+        t.join(timeout=120)   # let a 5-minute run in progress finish its writes
+    if mqtt:
+        mqtt.close()
+
+
+if __name__ == '__main__':
+    main()

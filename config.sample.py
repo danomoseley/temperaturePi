@@ -213,6 +213,18 @@ config = {
     },
     's3': 's3://my.domain.com/camp',
     's3_bucket': 'my.domain.com',
+    # Fast MQTT readings from temperaturepi_daemon.py, published to
+    # temperaturePi/<site>/sensors_high_resolution when they change (and every heartbeat_seconds).
+    # Probes here don't need to be in temp_sensors. A failed read leaves the key out, or sends null
+    # with null_on_error.
+    'high_resolution': {
+        'interval_seconds': 10,
+        'heartbeat_seconds': 300,
+        'sensors': [
+            {'serial': '28-01144d2d81aa', 'key': 'basement_heater'},
+            {'serial': '28-01131b80cb5f', 'key': 'woodstove', 'null_on_error': True},
+        ],
+    },
     # Folder in the bucket when several sites share one, e.g. 'quest/'. Default: bucket root.
     's3_prefix': '',
     # PNG graphs: True = all (default), False = none, or a list to keep, e.g. for a phone widget.

@@ -1,0 +1,29 @@
+# temperaturePi daemon: replaces the */5 cron job for upload_graphs.py and the old 10-second reader.
+# Install:
+#   sudo cp systemd/temperaturePi.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now temperaturePi
+#   (and remove the upload_graphs.py line from the pi user's crontab)
+# Logs: journalctl -u temperaturePi -f
+[Unit]
+Description=temperaturePi sensors, MQTT and charts
+Wants=network-online.target
+After=network-online.target pigpiod.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/temperaturePi
+# Let the pi user trigger 1-wire bulk conversions directly; sudo every 10 s would flood the auth log.
+# The + runs this one line as root. If the bus isn't up yet, temperature.py falls back to sudo.
+ExecStartPre=+/bin/sh -c 'f=/sys/bus/w1/devices/w1_bus_master1/therm_bulk_read; if [ -e "$f" ]; then chgrp pi "$f" && chmod g+w "$f"; fi'
+ExecStart=/home/pi/venv/temperaturePi/bin/python3 -u /home/pi/temperaturePi/temperaturepi_daemon.py
+Restart=always
+RestartSec=10
+# Room for a 5-minute run in progress to finish its writes on stop.
+TimeoutStopSec=150
+
+[Install]
+WantedBy=multi-user.target

@@ -3,3 +3,4 @@ pyHS100
 adafruit-circuitpython-bmp280
 RPi.GPIO
 bluepy
+paho-mqtt>=2.0
