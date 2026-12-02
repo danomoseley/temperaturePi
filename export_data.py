@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Export chart data from the RRDs as JSON for the browser-drawn charts (site/index.html).
+
+One file per chart and range, e.g. data/temp_day.json, uploaded to S3 gzipped. Each file has
+everything the page needs to draw that chart: titles, units, sensor names/colors and the values.
+`rrdtool xport` takes ~0.4 s per file on a Pi 1, versus ~5 s to draw one PNG.
+"""
+import gzip
+import json
+import os
+import subprocess
+import time
+
+from config import config
+
+DIR = os.path.dirname(os.path.realpath(__file__))
+
+# In page order. site_prefix puts the site name in front of the title, as the PNG graphs do.
+CHARTS = [
+    {'id': 'temp', 'rrd': 'temp.rrd', 'sensors': 'temp_sensors', 'title': 'Temperature',
+     'label': 'Temperature (°F)', 'unit': '°', 'decimals': 1, 'site_prefix': True},
+    {'id': 'lake_temp', 'rrd': 'lake_temp.rrd', 'sensors': 'lake_temp_sensors', 'title': 'Lake Temperature',
+     'label': 'Temperature (°F)', 'unit': '°', 'decimals': 1, 'site_prefix': False, 'lake': True},
+    {'id': 'humidity', 'rrd': 'humidity.rrd', 'sensors': 'humidity_sensors', 'title': 'Humidity',
+     'label': 'Relative Humidity (%)', 'unit': '%', 'decimals': 1, 'site_prefix': True},
+    {'id': 'wind_speed', 'rrd': 'wind_speed.rrd', 'sensors': 'wind_speed_sensors', 'title': 'Wind Speed',
+     'label': 'Wind Speed (m/s)', 'unit': '', 'decimals': 1, 'site_prefix': False, 'lake': True},
+    {'id': 'pressure', 'rrd': 'pressure.rrd', 'sensors': 'pressure_sensors', 'title': 'Air Pressure',
+     'label': 'Air Pressure (Inches)', 'unit': '"', 'decimals': 2, 'site_prefix': True},
+    {'id': 'radon', 'rrd': 'radon.rrd', 'sensors': 'radon_sensors', 'title': 'Radon',
+     'label': 'Radon (pCi/L)', 'unit': '', 'decimals': 1, 'site_prefix': True, 'radon': True},
+]
+
+RANGES = {'day': '-1d', 'week': '-1w', 'month': '-1m', 'year': '-1y'}
+
+
+def chartSensors(chart):
+    """The chart's sensors in display order: enabled and stored in the RRD."""
+    sensors = config.get(chart['sensors'], {})
+    usable = [s for s in sensors.values() if not s.get('disabled', False) and 'rrd_order' in s]
+    return sorted(usable, key=lambda s: s.get('display_order') or 999)
+
+
+def enabledCharts():
+    charts = []
+    for chart in CHARTS:
+        if chart.get('lake') and config.get('lake_temp_sensors_disabled', True):
+            continue
+        if chart.get('radon') and config.get('radon_sensors_disabled', False):
+            continue
+        if not os.path.isfile(os.path.join(DIR, 'database', chart['rrd'])) or not chartSensors(chart):
+            continue
+        charts.append(chart)
+    return charts
+
+
+def xport(rrd_path, ds_names, start):
+    """Run rrdtool xport and return its parsed JSON. The first row is at meta.start."""
+    command = ['rrdtool', 'xport', '--json', '--start', start, '--end', 'now']
+    for ds in ds_names:
+        command += ['DEF:%s=%s:%s:AVERAGE' % (ds, rrd_path, ds), 'XPORT:%s:%s' % (ds, ds)]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    if result.returncode != 0:
+        raise RuntimeError('rrdtool xport failed: %s' % result.stderr.strip())
+    return json.loads(result.stdout)
+
+
+def buildChartData(chart, range_name, sensors, xp, now=None):
+    meta = xp['meta']
+    columns = list(zip(*xp['data'])) if xp['data'] else [() for _ in sensors]
+    decimals = chart['decimals']
+    series = []
+    for sensor, column in zip(sensors, columns):
+        series.append({
+            'name': sensor['name'],
+            'color': sensor.get('color'),
+            'values': [None if v is None or v != v else round(v, decimals) for v in column],
+        })
+    site = config.get('site_display_name')
+    return {
+        'id': chart['id'],
+        'range': range_name,
+        'title': chart['title'],
+        'site': site if chart['site_prefix'] and site else None,
+        'label': chart['label'],
+        'unit': chart['unit'],
+        'decimals': decimals,
+        'start': int(meta['start']),
+        'step': int(meta['step']),
+        'generated': int(now if now is not None else time.time()),
+        'series': series,
+    }
+
+
+def exportData(ranges):
+    """Export the given ranges for every enabled chart. Returns ({filename: dict}, errors)."""
+    files = {}
+    errors = []
+    charts = enabledCharts()
+    # Which charts this site has, in page order; site/index.html builds its cards from this.
+    files['charts.json'] = {'charts': [c['id'] for c in charts]}
+    for chart in charts:
+        sensors = chartSensors(chart)
+        rrd_path = os.path.join(DIR, 'database', chart['rrd'])
+        for range_name in ranges:
+            try:
+                xp = xport(rrd_path, [s['ds_name'] for s in sensors], RANGES[range_name])
+                files['%s_%s.json' % (chart['id'], range_name)] = buildChartData(chart, range_name, sensors, xp)
+            except (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired) as e:
+                errors.append('%s %s export failed: %s' % (chart['id'], range_name, e))
+    return files, errors
+
+
+def uploadData(files, s3_client, bucket):
+    """Upload gzipped JSON with a short cache time, so CloudFront and browsers see new data."""
+    errors = []
+    for filename, payload in files.items():
+        body = gzip.compress(json.dumps(payload, separators=(',', ':')).encode())
+        try:
+            s3_client.put_object(Bucket=bucket, Key='data/%s' % filename, Body=body,
+                                 ContentType='application/json', ContentEncoding='gzip',
+                                 CacheControl='max-age=60')
+        except Exception as e:
+            errors.append('upload of %s failed: %s' % (filename, e))
+    return errors
+
+
+if __name__ == '__main__':
+    # Write the files locally for inspection: python3 export_data.py [day week month year]
+    import sys
+    files, errors = exportData(sys.argv[1:] or list(RANGES))
+    out = os.path.join(DIR, 'latest_data')
+    os.makedirs(out, exist_ok=True)
+    for filename, payload in files.items():
+        with open(os.path.join(out, filename), 'w') as f:
+            json.dump(payload, f, separators=(',', ':'))
+    print('\n'.join(errors) or 'wrote %d files to %s' % (len(files), out))
