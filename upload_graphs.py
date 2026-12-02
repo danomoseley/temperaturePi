@@ -29,6 +29,9 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
     data = {}
     errors = []
 
+    if config.get('radon_sensors_disabled', False):
+        # Radon monitors read elsewhere (e.g. by Home Assistant): skip reading and graphing them.
+        process_radon_sensors = create_radon_extras = False
     if process_radon_sensors is None:
         process_radon_sensors = start_time.minute < 5
 

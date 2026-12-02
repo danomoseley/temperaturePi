@@ -93,6 +93,7 @@ config = {
             'color': '#66CCFF'
         }
     },
+    'radon_sensors_disabled': False,
     'lake_temp_sensors_disabled': False,
     'lake_temp_sensors': {
         'air_temperature': {

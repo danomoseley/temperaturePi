@@ -80,6 +80,15 @@ class MqttPublishTest(unittest.TestCase):
         run.assert_not_called()
         self.stubs['graphs'].createGraphs.assert_called()
 
+    def test_radon_disabled_in_config(self):
+        support.TEST_CONFIG['radon_sensors_disabled'] = True
+        with mock.patch('os.path.isfile', return_value=True), \
+             mock.patch('subprocess.run'), mock.patch('builtins.print'):
+            self.ug.process(create_weekly=False, create_monthly=False, create_yearly=False,
+                            process_radon_sensors=True)
+        self.stubs['radon'].process.assert_not_called()
+        self.stubs['graphs'].createGraphs.assert_called_with(daily=True, radon=False)
+
 
 if __name__ == '__main__':
     unittest.main()
