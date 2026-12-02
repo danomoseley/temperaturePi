@@ -8,6 +8,7 @@ import sys, os, traceback
 from subprocess import getstatusoutput
 
 def sendAlertEmail(errors):
+    """Email the list of lines; the first line is the subject. Returns True if it was sent."""
     username = config['gmail']['username']
     password = config['gmail']['password']
 
@@ -18,13 +19,16 @@ def sendAlertEmail(errors):
     toaddrs = config['gmail']['to_addresses']
 
     try:
-        server = smtplib.SMTP('smtp.gmail.com:587')
+        server = smtplib.SMTP('smtp.gmail.com', 587, timeout=30)
         server.starttls()
         server.login(username,password)
         server.sendmail(fromaddr, toaddrs, msg)
         server.quit()
-    except:
-        print('SMTP error, offline?')
+        return True
+    except Exception as e:
+        # Print the real reason (offline, expired app password, ...) instead of hiding it.
+        print('SMTP error: %s: %s' % (type(e).__name__, e))
+        return False
 
 def convert_c_to_f(temp_c):
     return 9.0/5.0 * float(temp_c) + 32.0
