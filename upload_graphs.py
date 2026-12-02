@@ -20,6 +20,22 @@ def roundDownDatetime(dt):
     return datetime(dt.year, dt.month, dt.day,
                              dt.hour, dt.minute - delta_min)
 
+# Hour of the day (local time) for the once-a-day yearly graphs.
+YEARLY_GRAPH_HOUR = 3
+
+def graphSchedule(start_time):
+    """Which slow-changing graph sets to redraw on the run starting at start_time.
+
+    Weekly and monthly points are 1-hour averages, so redraw them hourly; yearly points are
+    1-day averages, so once a day. Each set gets its own 5-minute slot so no run draws two.
+    Returns (weekly, monthly, yearly).
+    """
+    minute = start_time.minute
+    weekly = minute < 5
+    monthly = 5 <= minute < 10
+    yearly = start_time.hour == YEARLY_GRAPH_HOUR and 10 <= minute < 15
+    return weekly, monthly, yearly
+
 def process(create_weekly=None, create_monthly=None, create_yearly=None, process_radon_sensors=None, create_radon_extras=None):
     DIR = os.path.dirname(os.path.realpath(__file__))
     overall_tic = time.perf_counter()
@@ -112,12 +128,13 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
 
     if create_radon_extras is None:
         create_radon_extras = start_time.minute < 15
+    weekly, monthly, yearly = graphSchedule(start_time)
     if create_weekly is None:
-        create_weekly = (start_time.minute < 5 or 15 <= start_time.minute < 20 or 30 <= start_time.minute < 35 or 45 <= start_time.minute < 50)
+        create_weekly = weekly
     if create_monthly is None:
-        create_monthly = (5 <= start_time.minute < 10 or 20 <= start_time.minute < 25 or 35 <= start_time.minute < 40 or 50 <= start_time.minute < 55)
+        create_monthly = monthly
     if create_yearly is None:
-        create_yearly = (10 <= start_time.minute < 15 or 25 <= start_time.minute < 30 or 40 <= start_time.minute < 45 or 55 <= start_time.minute)
+        create_yearly = yearly
 
     if create_weekly or create_monthly or create_yearly:
         graphs.createGraphs(daily=False, weekly=create_weekly, monthly=create_monthly, yearly=create_yearly, radon=create_radon_extras)

@@ -90,5 +90,34 @@ class MqttPublishTest(unittest.TestCase):
         self.stubs['graphs'].createGraphs.assert_called_with(daily=True, radon=False)
 
 
+class GraphScheduleTest(unittest.TestCase):
+    def setUp(self):
+        support.reset_config()
+        self.ug, _, patcher = import_upload_graphs()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(sys.modules.pop, 'upload_graphs', None)
+
+    def day_of_runs(self):
+        """(weekly, monthly, yearly) for every 5-minute cron run in one day."""
+        from datetime import datetime, timedelta
+        start = datetime(2026, 12, 2)
+        return [self.ug.graphSchedule(start + timedelta(minutes=5 * i)) for i in range(288)]
+
+    def test_runs_per_day(self):
+        runs = self.day_of_runs()
+        self.assertEqual(sum(r[0] for r in runs), 24)  # weekly hourly
+        self.assertEqual(sum(r[1] for r in runs), 24)  # monthly hourly
+        self.assertEqual(sum(r[2] for r in runs), 1)   # yearly daily
+
+    def test_no_run_draws_two_sets(self):
+        self.assertTrue(all(sum(r) <= 1 for r in self.day_of_runs()))
+
+    def test_late_cron_start_still_in_slot(self):
+        from datetime import datetime
+        # cron fires on the 5-minute mark, but a slow start can land a few minutes late.
+        self.assertEqual(self.ug.graphSchedule(datetime(2026, 12, 2, 3, 13, 59)), (False, False, True))
+        self.assertEqual(self.ug.graphSchedule(datetime(2026, 12, 2, 14, 4, 59)), (True, False, False))
+
+
 if __name__ == '__main__':
     unittest.main()
