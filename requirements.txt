@@ -1,7 +1,5 @@
 boto3
 pyHS100
-BeautifulSoup4
-requests
 adafruit-circuitpython-bmp280
 RPi.GPIO
 bluepy

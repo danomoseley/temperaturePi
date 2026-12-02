@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 
-from bs4 import BeautifulSoup
+from html.parser import HTMLParser
 from subprocess import getstatusoutput
+import urllib.request
+import urllib.error
 
 from datetime import datetime
 import temperature
-import requests
-from requests.exceptions import ConnectTimeout, ReadTimeout, ConnectionError
 import os
 import math
 import pprint
@@ -25,32 +25,71 @@ def setBuoyOffline(offline=True):
     f = open(os.path.join(DIR, 'config.py'), 'w')
     f.write('config = %s' % pp.pformat(config))
 
+BUOY_URL = "https://www.wqdatalive.com/project/applet/html/831"
+
+class _TableRows(HTMLParser):
+    """Collect the text of each cell, per <tr> without a class attribute (the data rows).
+
+    Uses the standard library instead of BeautifulSoup, which takes ~6 s to import on a Pi 1.
+    """
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+        self._row = None
+        self._cell = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'tr':
+            self._row = [] if 'class' not in dict(attrs) else None
+        elif tag == 'td' and self._row is not None:
+            self._cell = []
+
+    def handle_endtag(self, tag):
+        if tag == 'td' and self._cell is not None:
+            self._row.append(''.join(self._cell).strip())
+            self._cell = None
+        elif tag == 'tr' and self._row is not None:
+            if self._row:
+                self.rows.append(self._row)
+            self._row = None
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
+
+def parseRows(page_html):
+    """[(param, value, units), ...] from the buoy page's data rows."""
+    parser = _TableRows()
+    parser.feed(page_html)
+    return [row[:3] for row in parser.rows if len(row) >= 3]
+
+def fetchPage():
+    # urllib instead of requests, which takes ~8 s to import on a Pi 1.
+    with urllib.request.urlopen(BUOY_URL, timeout=10) as response:
+        return response.read().decode(response.headers.get_content_charset() or 'utf-8')
+
 def getReadings():
     try:
-        r  = requests.get("https://www.wqdatalive.com/project/applet/html/831", timeout=10)
-        soup = BeautifulSoup(r.text, "html.parser")
-        table = soup.find("table")
+        page_html = fetchPage()
         readings = {}
 
-        for row in table.find_all("tr"):
-            if not row.has_attr("class"):
-                tds = row.find_all('td')
-                param = tds[0].contents[0].lower().replace(" ","_").replace(".","")
-                value = float(tds[1].contents[0].lower().replace(" ","_"))
-                units = tds[2].contents[0].lower().replace(" ","_")
-                if param in readings:
-                    param += "_"+units
-                if units == "c":
-                    if value == -100000.00:
-                        setBuoyOffline(True)
-                        raise BuoyOfflineError("Lake temp -100000.00c (error state), buoy set to offline")
-                    value = utils.convert_c_to_f(value)
-                    units = "f"
-                value = math.floor(value*10)/10
-                readings[param] = (value, units)
+        for param, value, units in parseRows(page_html):
+            param = param.lower().replace(" ","_").replace(".","")
+            value = float(value.lower().replace(" ","_"))
+            units = units.lower().replace(" ","_")
+            if param in readings:
+                param += "_"+units
+            if units == "c":
+                if value == -100000.00:
+                    setBuoyOffline(True)
+                    raise BuoyOfflineError("Lake temp -100000.00c (error state), buoy set to offline")
+                value = utils.convert_c_to_f(value)
+                units = "f"
+            value = math.floor(value*10)/10
+            readings[param] = (value, units)
 
         return readings
-    except (ConnectionError, ConnectTimeout, ReadTimeout) as error:
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
         setBuoyOffline(True)
         raise BuoyOfflineError("Lake temp connection timeout, buoy set to offline")
 
