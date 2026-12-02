@@ -7,6 +7,7 @@ import traceback
 import re
 import smtplib
 import sqlite3
+import subprocess
 import time
 from config import config
 from subprocess import getstatusoutput
@@ -131,6 +132,35 @@ def incrementDailyHeatingMinutes(sensor_id):
                     (sensor_id,))
         conn.commit()
 
+def bulkConvert():
+    """Start a temperature conversion on every probe at once (~0.75 s total instead of 0.75 s per
+    probe). Needs root to write the trigger, hence sudo. Returns True when the values are ready."""
+    trigger = os.path.join(W1_DEVICES_DIR, 'w1_bus_master1', 'therm_bulk_read')
+    if not os.path.exists(trigger):
+        return False
+    try:
+        result = subprocess.run(['sudo', '-n', 'tee', trigger], input='trigger', capture_output=True,
+                                text=True, timeout=10)
+        if result.returncode != 0:
+            return False
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            with open(trigger) as f:
+                if f.read().strip() != '-1':   # -1 = conversion still running
+                    return True
+            time.sleep(0.05)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return False
+
+def readW1Temperature(device_dir):
+    """After bulkConvert: the kernel's already CRC-checked value. Returns (temp_f, None) or (None, reason)."""
+    with open(os.path.join(device_dir, 'temperature')) as f:
+        raw = int(f.read().strip())
+    if raw == 85000:
+        return None, 'power-on reset value (85.0 C)'
+    return (raw / 1000) * 9 / 5 + 32, None
+
 def readW1Sensor(data_file_path):
     """Read one DS18B20. Returns (temp_f, None) or (None, reason)."""
     with open(data_file_path, 'r') as f:
@@ -160,6 +190,7 @@ def readSensors():
     temps = ['NaN'] * (max(rrd_orders) if rrd_orders else 0)
 
     loadW1Modules()
+    bulk = bulkConvert()
 
     present = set()
     for file_path in sorted(glob.glob(os.path.join(W1_DEVICES_DIR, '28-*'))):
@@ -179,8 +210,11 @@ def readSensors():
             if attempt:
                 time.sleep(2)
             try:
-                temp_f, reason = readW1Sensor(file_path + '/w1_slave')
-            except OSError as e:
+                if bulk and attempt == 0:
+                    temp_f, reason = readW1Temperature(file_path)
+                else:
+                    temp_f, reason = readW1Sensor(file_path + '/w1_slave')
+            except (OSError, ValueError) as e:
                 temp_f, reason = None, str(e)
             if temp_f is not None and not (min_f < temp_f < max_f):
                 reason = 'reading %.1f outside %s to %s' % (temp_f, min_f, max_f)

@@ -104,6 +104,44 @@ class ReadSensorsTest(unittest.TestCase):
         self.assertIn('read_failed:28-bedroom', alerts)
         self.assertEqual(self.rrd_values()[1], 'NaN')
 
+    def make_bus(self, temps_milli):
+        """Fake bus master with therm_bulk_read, plus kernel 'temperature' files for the probes."""
+        bus = os.path.join(self.w1, 'w1_bus_master1')
+        os.makedirs(bus, exist_ok=True)
+        with open(os.path.join(bus, 'therm_bulk_read'), 'w') as f:
+            f.write('1\n')
+        for serial, raw in temps_milli.items():
+            with open(os.path.join(self.w1, serial, 'temperature'), 'w') as f:
+                f.write('%d\n' % raw)
+
+    def test_bulk_read_uses_temperature_files(self):
+        # temperature files differ from w1_slave so we can tell which was read
+        self.make_bus({'28-well': 5000, '28-bedroom': 20000, '28-stove': 90000, '28-cellar': 10000})
+        ok = mock.Mock(returncode=0)
+        with mock.patch('subprocess.run', return_value=ok) as run:
+            data, alerts = temperature.readSensors()
+        self.assertEqual(run.call_args.args[0][:3], ['sudo', '-n', 'tee'])
+        self.assertEqual(run.call_args.kwargs['input'], 'trigger')
+        self.assertEqual(alerts, {})
+        self.assertAlmostEqual(data['well'], 41.0)
+        self.assertAlmostEqual(data['woodstove'], 194.0)
+
+    def test_bulk_falls_back_to_w1_slave(self):
+        # cellar has no temperature file and bedroom reports the reset value: both fall back
+        self.make_bus({'28-well': 5000, '28-bedroom': 85000, '28-stove': 90000})
+        with mock.patch('subprocess.run', return_value=mock.Mock(returncode=0)):
+            data, alerts = temperature.readSensors()
+        self.assertEqual(alerts, {})
+        self.assertAlmostEqual(data['bedroom'], 65, places=1)   # from w1_slave
+        self.assertAlmostEqual(data['cellar'], 50, places=1)
+
+    def test_no_bulk_when_sudo_fails(self):
+        self.make_bus({'28-well': 5000})
+        with mock.patch('subprocess.run', return_value=mock.Mock(returncode=1)):
+            self.assertFalse(temperature.bulkConvert())
+            data, _ = temperature.readSensors()
+        self.assertAlmostEqual(data['well'], 40, places=1)   # w1_slave, not the 41.0 temperature file
+
     def test_one_bad_read_then_good_is_not_an_alert(self):
         real = temperature.readW1Sensor
         calls = {'n': 0}
