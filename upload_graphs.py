@@ -12,6 +12,7 @@ import pressure
 import humidity
 import radon
 import graphs
+import export_data
 
 import boto3
 
@@ -35,6 +36,37 @@ def graphSchedule(start_time):
     monthly = 5 <= minute < 10
     yearly = start_time.hour == YEARLY_GRAPH_HOUR and 10 <= minute < 15
     return weekly, monthly, yearly
+
+def uploadPngGraphs(DIR, s3_bucket, start_time, process_radon_sensors, create_weekly,
+                    create_monthly, create_yearly, create_radon_extras, only):
+    graphs.createGraphs(daily=True, radon=process_radon_sensors, only=only)
+
+    expires = roundDownDatetime(datetime.utcnow() + timedelta(minutes=5))
+    expires_1_hour = roundDownDatetime(datetime.utcnow() + timedelta(hours=1))
+    expires_15_minutes = roundDownDatetime(datetime.utcnow() + timedelta(minutes=15))
+
+    directory = os.path.join(DIR, 'latest_graphs')
+    s3 = boto3.resource('s3')
+
+    tic = time.perf_counter()
+    for file in os.listdir(directory):
+        upload_expires = expires_1_hour if 'radon' in file else expires
+        s3.Bucket(s3_bucket).upload_file(os.path.join(directory, file), f"latest_graphs/{file}",
+                                         ExtraArgs={'Expires': upload_expires, 'ContentType': 'image/png'})
+    toc = time.perf_counter()
+    print(f"Daily graphs upload took {toc - tic:0.4f} seconds")
+
+    if create_weekly or create_monthly or create_yearly:
+        graphs.createGraphs(daily=False, weekly=create_weekly, monthly=create_monthly, yearly=create_yearly,
+                            radon=create_radon_extras, only=only)
+
+        tic = time.perf_counter()
+        for file in os.listdir(directory):
+            upload_expires = expires_1_hour if 'radon' in file else expires_15_minutes
+            s3.Bucket(s3_bucket).upload_file(os.path.join(directory, file), f"latest_graphs/{file}",
+                                             ExtraArgs={'Expires': upload_expires, 'ContentType': 'image/png'})
+        toc = time.perf_counter()
+        print(f"Extra graph uploads took {toc - tic:0.4f} seconds")
 
 def process(create_weekly=None, create_monthly=None, create_yearly=None, process_radon_sensors=None, create_radon_extras=None):
     DIR = os.path.dirname(os.path.realpath(__file__))
@@ -97,35 +129,7 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
         except (OSError, subprocess.TimeoutExpired, TypeError, ValueError) as e:
             errors.append('MQTT publish failed - %s' % e)
 
-    graphs.createGraphs(daily=True, radon=process_radon_sensors)
-
-    expires = datetime.utcnow() + timedelta(minutes=5)
-    expires = roundDownDatetime(expires)
-
-    expires_1_hour = datetime.utcnow() + timedelta(hours=1)
-    expires_1_hour = roundDownDatetime(expires_1_hour)
-
-    directory = os.path.join(DIR, 'latest_graphs')
-
-    s3 = boto3.resource('s3')
-    s3_bucket = config['s3_bucket']
-
-    tic = time.perf_counter()
-    files = os.listdir(directory)
-    for file in files:
-        file_path = os.path.join(directory, file)
-        upload_expires = expires
-        if 'radon' in file:
-            upload_expires = expires_1_hour
-        s3.Bucket(s3_bucket).upload_file(file_path, f"latest_graphs/{file}", ExtraArgs={'Expires':upload_expires,'ContentType':'image/png'})
-
-    toc = time.perf_counter()
-
-    print(f"Daily graphs upload took {toc - tic:0.4f} seconds")
-
-    expires_15_minutes = datetime.utcnow() + timedelta(minutes=15)
-    expires_15_minutes = roundDownDatetime(expires_15_minutes)
-
+    # Which slow-changing ranges to refresh on this run, for both the data and the PNGs.
     if create_radon_extras is None:
         create_radon_extras = start_time.minute < 15
     weekly, monthly, yearly = graphSchedule(start_time)
@@ -136,21 +140,25 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
     if create_yearly is None:
         create_yearly = yearly
 
-    if create_weekly or create_monthly or create_yearly:
-        graphs.createGraphs(daily=False, weekly=create_weekly, monthly=create_monthly, yearly=create_yearly, radon=create_radon_extras)
+    s3_bucket = config['s3_bucket']
 
-        tic = time.perf_counter()
-        files = os.listdir(directory)
-        for file in files:
-            file_path = os.path.join(directory, file)
-            upload_expires = expires_15_minutes
-            if 'radon' in file:
-                upload_expires = expires_1_hour
-            s3.Bucket(s3_bucket).upload_file(file_path, f"latest_graphs/{file}",ExtraArgs={'Expires':upload_expires,'ContentType':'image/png'})
+    # Chart data for the browser-drawn page (site/index.html). Cheap, so it goes first.
+    tic = time.perf_counter()
+    ranges = ['day'] + [name for name, wanted in
+                        (('week', create_weekly), ('month', create_monthly), ('year', create_yearly)) if wanted]
+    data_files, export_errors = export_data.exportData(ranges)
+    errors.extend(export_errors)
+    errors.extend(export_data.uploadData(data_files, boto3.client('s3'), s3_bucket))
+    toc = time.perf_counter()
+    print(f"Data export and upload ({', '.join(ranges)}) took {toc - tic:0.4f} seconds")
 
-        toc = time.perf_counter()
-
-        print(f"Extra graph uploads took {toc - tic:0.4f} seconds")
+    # PNG graphs: True = all (default), False = none, or a list of filenames to keep drawing,
+    # e.g. ['temp_daily.png'] for a phone widget.
+    png_graphs = config.get('png_graphs', True)
+    if png_graphs:
+        only = None if png_graphs is True else set(png_graphs)
+        uploadPngGraphs(DIR, s3_bucket, start_time, process_radon_sensors, create_weekly,
+                        create_monthly, create_yearly, create_radon_extras, only)
 
     if os.path.isfile(os.path.join(DIR, 'database', 'lake_temp.rrd')):
         tic = time.perf_counter()

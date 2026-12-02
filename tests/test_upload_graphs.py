@@ -12,7 +12,9 @@ from tests import support
 def import_upload_graphs():
     """Import upload_graphs with its sensor, graph and AWS modules stubbed out."""
     stubs = {name: mock.MagicMock() for name in
-             ['temperature', 'lake_temp', 'pressure', 'humidity', 'radon', 'graphs', 'boto3']}
+             ['temperature', 'lake_temp', 'pressure', 'humidity', 'radon', 'graphs', 'boto3', 'export_data']}
+    stubs['export_data'].exportData.return_value = ({}, [])
+    stubs['export_data'].uploadData.return_value = []
     patcher = mock.patch.dict(sys.modules, stubs)
     patcher.start()
     sys.modules.pop('upload_graphs', None)
@@ -87,7 +89,54 @@ class MqttPublishTest(unittest.TestCase):
             self.ug.process(create_weekly=False, create_monthly=False, create_yearly=False,
                             process_radon_sensors=True)
         self.stubs['radon'].process.assert_not_called()
-        self.stubs['graphs'].createGraphs.assert_called_with(daily=True, radon=False)
+        self.stubs['graphs'].createGraphs.assert_called_with(daily=True, radon=False, only=None)
+
+
+class DataAndPngTest(unittest.TestCase):
+    def setUp(self):
+        support.reset_config(s3_bucket='bucket')
+        self.ug, self.stubs, patcher = import_upload_graphs()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(sys.modules.pop, 'upload_graphs', None)
+        for p in [mock.patch('os.path.isfile', return_value=False), mock.patch('os.listdir', return_value=[]),
+                  mock.patch('builtins.print')]:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_at(self, hour, minute):
+        from datetime import datetime
+        with mock.patch.object(self.ug, 'datetime', wraps=self.ug.datetime) as dt:
+            dt.now.return_value = datetime(2026, 12, 2, hour, minute)
+            self.ug.process()
+
+    def exported_ranges(self):
+        return self.stubs['export_data'].exportData.call_args.args[0]
+
+    def test_daily_data_every_run(self):
+        self.run_at(14, 20)
+        self.assertEqual(self.exported_ranges(), ['day'])
+
+    def test_slow_ranges_follow_schedule(self):
+        self.run_at(14, 0)
+        self.assertEqual(self.exported_ranges(), ['day', 'week'])
+        self.run_at(3, 10)
+        self.assertEqual(self.exported_ranges(), ['day', 'year'])
+
+    def test_export_errors_do_not_stop_pngs(self):
+        self.stubs['export_data'].exportData.return_value = ({}, ['temp day export failed: boom'])
+        self.run_at(14, 20)
+        self.stubs['graphs'].createGraphs.assert_called()
+
+    def test_png_graphs_list_limits_drawing(self):
+        support.TEST_CONFIG['png_graphs'] = ['temp_daily.png']
+        self.run_at(14, 20)
+        self.stubs['graphs'].createGraphs.assert_called_with(daily=True, radon=False, only={'temp_daily.png'})
+
+    def test_png_graphs_false_draws_nothing(self):
+        support.TEST_CONFIG['png_graphs'] = False
+        self.run_at(14, 0)
+        self.stubs['graphs'].createGraphs.assert_not_called()
+        self.stubs['export_data'].exportData.assert_called()
 
 
 class GraphScheduleTest(unittest.TestCase):

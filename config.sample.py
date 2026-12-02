@@ -211,5 +211,9 @@ config = {
         'to_addresses': 'email@gmail.com',
         'site_url': 'http://my.awesometemp.com'
     },
-    's3': 's3://my.domain.com/camp'
+    's3': 's3://my.domain.com/camp',
+    's3_bucket': 'my.domain.com',
+    # PNG graphs: True = all (default), False = none, or a list to keep, e.g. for a phone widget.
+    # The page from deploy_site.py draws its charts in the browser from data/*.json instead.
+    'png_graphs': ['temp_daily.png', 'temp_daily_mobile.png'],
 }

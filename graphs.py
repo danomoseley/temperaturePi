@@ -7,7 +7,8 @@ from subprocess import getstatusoutput
 import time
 import temperature
 
-def createGraphs(daily=True, weekly=False, monthly=False, yearly=False, radon=False):
+def createGraphs(daily=True, weekly=False, monthly=False, yearly=False, radon=False, only=None):
+    """Draw the PNG graphs. only: a set of filenames to draw (None = all)."""
     DIR = os.path.dirname(os.path.realpath(__file__))
 
     temp_sensors = config['temp_sensors']
@@ -511,6 +512,8 @@ def createGraphs(daily=True, weekly=False, monthly=False, yearly=False, radon=Fa
                 if lake_temp_sensors_disabled:
                     if 'lake' in graph_variation['filename'] or 'wind' in graph_variation['filename']:
                         continue
+                if only is not None and graph_variation['filename'] not in only:
+                    continue
                 if 'radon' in graph_variation['filename'] and not radon:
                     continue
                 if 'daily' in graph_variation['filename'] and not daily:
