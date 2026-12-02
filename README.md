@@ -50,9 +50,10 @@
 - chmod 600 config.py
 - Run create_rrd.py
 - run ssh-keygen
-- Add ~/.ssh/id_rsa.pub to authorized_keys on the backup server (config['remote']); it needs sqlite3 and rsync. The daemon backs up hourly: new readings are appended to the server's copy of sensor_values.db, with a full snapshot only when the copy is missing, damaged or has an older schema. After editing old rows by hand, run `backup_db.py --full` to take a snapshot. The database uses WAL mode, so copy it with `sqlite3 database/sensor_values.db ".backup /path/copy.db"`, not cp or rsync.
+- Add ~/.ssh/id_rsa.pub to authorized_keys on the backup server (config['remote']); it needs sqlite3 and rsync. The daemon backs up hourly: schema migrations and new readings are applied to the server's copy of sensor_values.db. A full snapshot (~25 min on a Pi 1) runs right away only if the copy is missing or damaged, and at 04:17 if the schema was changed by hand. After editing old rows by hand, run `backup_db.py --full` to take a snapshot. The database uses WAL mode, so copy it with `sqlite3 database/sensor_values.db ".backup /path/copy.db"`, not cp or rsync.
 - Populate crontab using crontab_example.txt as a guide
 - Install the daemon, which does the 5-minute run and the fast MQTT readings: `sudo cp systemd/temperaturePi.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now temperaturePi` (logs: `journalctl -u temperaturePi -f`)
+- Schema changes go in migrations/ as numbered SQL files; the daemon applies them on start (see migrations/README.md)
 - config.py is only read, never written by the code (runtime flags like buoy offline and thermostat away live in database/state.json). After editing config.py, restart the daemon: `sudo systemctl restart temperaturePi`
 - Profit
 

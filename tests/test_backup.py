@@ -18,6 +18,10 @@ import backup_db
 import utils
 
 
+MIDDAY = datetime(2026, 12, 2, 10, 17)
+NIGHT = datetime(2026, 12, 3, 4, 17)
+
+
 class LocalRemote(backup_db.Remote):
     """The server is a directory on this machine; commands run in sh instead of over ssh."""
 
@@ -121,17 +125,87 @@ class BackupTest(unittest.TestCase):
         backup_db.backup(self.remote)
         self.assertServerMatches()
 
-    def test_schema_change_takes_a_snapshot(self):
+    def test_schema_changed_by_hand_waits_for_the_night_snapshot(self):
         backup_db.backup(self.remote)
         self.conn.execute('ALTER TABLE sensors ADD COLUMN unit text')
         self.conn.execute('CREATE TABLE notes (id integer primary key, body text)')
         self.conn.execute("INSERT INTO notes (body) VALUES ('hi')")
-        with mock.patch.object(utils, 'getState', return_value=0):
-            summary = backup_db.backup(self.remote)
-        self.assertIn('snapshot (schema changed)', summary)
+        self.add(2)
+        summary = backup_db.backup(self.remote, now=MIDDAY)
+        self.assertIn('waits for the 04:17 snapshot (schema changed outside migrations)', summary)
+        self.assertFalse(os.path.exists(self.server_db() + '.prev'))
+        self.assertEqual(len(self.rows(self.server_db())), 10)            # untouched until then
+        summary = backup_db.backup(self.remote, now=NIGHT)
+        self.assertIn('snapshot (schema changed outside migrations)', summary)
         self.assertEqual(self.rows(self.server_db(), 'SELECT body FROM notes'), [('hi',)])
         self.assertTrue(os.path.exists(self.server_db() + '.prev'))
-        self.assertIn('sent 0 readings', backup_db.backup(self.remote))   # schemas match again
+        self.assertIn('sent 0 readings', backup_db.backup(self.remote, now=MIDDAY))   # schemas match again
+
+    def migrations(self, files):
+        d = os.path.join(self.pi, 'migrations')
+        os.makedirs(d, exist_ok=True)
+        for name, sql in files.items():
+            with open(os.path.join(d, name), 'w') as f:
+                f.write(sql)
+        p = mock.patch.object(utils, 'MIGRATIONS_DIR', d)
+        p.start(); self.addCleanup(p.stop)
+
+    def version(self, path):
+        return self.rows(path, 'PRAGMA user_version')[0][0]
+
+    def test_migrations_are_replayed_on_the_server_copy(self):
+        backup_db.backup(self.remote)
+        self.migrations({
+            '001_quality.sql': 'ALTER TABLE sensor_readings ADD COLUMN quality integer NOT NULL DEFAULT 0;\n'
+                               'UPDATE sensor_readings SET quality = 1 WHERE value > 45;',
+            '002_timestamp_index.sql': 'CREATE INDEX idx_sensor_readings_timestamp ON sensor_readings (timestamp);',
+        })
+        self.add(2)                                   # rows the server hasn't had, from before the migration
+        self.assertEqual(utils.migrate(self.conn), [1, 2])
+        self.conn.execute('INSERT INTO sensor_readings (sensor_id, value, quality) VALUES (1, 50.0, 2)')
+        summary = backup_db.backup(self.remote, now=MIDDAY)
+        self.assertIn('sent 3 readings (up to id 13)', summary)
+        self.assertIn('applied migrations 1, 2', summary)
+        self.assertFalse(os.path.exists(self.server_db() + '.prev'))       # no snapshot
+        self.assertEqual(self.version(self.server_db()), 2)
+        all_columns = 'SELECT * FROM sensor_readings ORDER BY id'
+        self.assertEqual(self.rows(self.server_db(), all_columns), self.rows(self.db, all_columns))
+        conn = sqlite3.connect(self.db)
+        self.assertEqual(backup_db.remoteStatus(self.remote).schema, backup_db.localSchema(conn))
+        conn.close()
+        self.assertIn('sent 0 readings', backup_db.backup(self.remote, now=MIDDAY))
+
+    def test_snapshot_keeps_the_schema_version(self):
+        self.migrations({'001_units.sql': 'ALTER TABLE sensors ADD COLUMN unit text;'})
+        utils.migrate(self.conn)
+        backup_db.backup(self.remote)
+        self.assertEqual(self.version(self.server_db()), 1)
+        self.assertIn('sent 0 readings', backup_db.backup(self.remote, now=MIDDAY))
+
+    def test_missing_migration_files_wait_for_a_snapshot(self):
+        backup_db.backup(self.remote)
+        self.conn.execute('PRAGMA user_version = 3')     # e.g. code older than the database
+        self.assertIn('migration files for versions 1-3 are missing', backup_db.backup(self.remote, now=MIDDAY))
+
+    def test_failed_night_snapshot_counts_as_a_failure_while_waiting(self):
+        backup_db.backup(self.remote)
+        self.conn.execute('ALTER TABLE sensors ADD COLUMN unit text')
+        with mock.patch.object(backup_db, 'snapshot', side_effect=backup_db.BackupError('disk full')):
+            with self.assertRaises(backup_db.BackupError):
+                backup_db.backup(self.remote, now=NIGHT)
+        with self.assertRaisesRegex(backup_db.BackupError, 'the last one failed: disk full'):
+            backup_db.backup(self.remote, now=MIDDAY)
+        backup_db.backup(self.remote, now=NIGHT)
+        self.assertIn('sent 0 readings', backup_db.backup(self.remote, now=MIDDAY))
+        self.conn.execute('CREATE TABLE notes (body text)')   # the next one waits quietly again
+        self.assertIn('waits for the 04:17 snapshot', backup_db.backup(self.remote, now=MIDDAY))
+
+    def test_server_at_a_newer_schema_version_waits_for_a_snapshot(self):
+        backup_db.backup(self.remote)
+        conn = sqlite3.connect(self.server_db())
+        conn.execute('PRAGMA user_version = 4')
+        conn.close()
+        self.assertIn('server copy is at schema version 4, the Pi at 0', backup_db.backup(self.remote, now=MIDDAY))
 
     def test_corrupt_server_copy_is_replaced(self):
         self.add(3000)   # enough pages to damage one in the middle
@@ -147,14 +221,14 @@ class BackupTest(unittest.TestCase):
     def test_server_ahead_takes_a_snapshot(self):
         backup_db.backup(self.remote)
         self.conn.execute('DELETE FROM sensor_readings WHERE id > 8')   # e.g. the Pi's DB was restored
-        with mock.patch.object(utils, 'getState', return_value=0):
-            self.assertIn('server copy is ahead', backup_db.backup(self.remote))
+        self.assertIn('waits for the 04:17 snapshot (server copy is ahead', backup_db.backup(self.remote, now=MIDDAY))
+        self.assertIn('snapshot (server copy is ahead', backup_db.backup(self.remote, now=NIGHT))
         self.assertServerMatches()
 
-    def test_needed_snapshot_is_not_retried_every_hour(self):
+    def test_urgent_snapshot_is_not_retried_every_hour(self):
         backup_db.backup(self.remote)                 # records the attempt time
-        self.conn.execute('ALTER TABLE sensors ADD COLUMN unit text')
-        with self.assertRaisesRegex(backup_db.BackupError, 'needs a snapshot'):
+        os.remove(self.server_db())
+        with self.assertRaisesRegex(backup_db.BackupError, 'needs a snapshot \\(no copy on the server\\)'):
             backup_db.backup(self.remote)
         self.assertIn('scheduled', backup_db.backup(self.remote, full=True))   # a scheduled one still runs
 
@@ -164,8 +238,8 @@ class BackupTest(unittest.TestCase):
         self.add(4)
         real = backup_db.incrementScript
 
-        def broken(conn, after_id):
-            script, sent, last_id = real(conn, after_id)
+        def broken(conn, after_id, migrations=()):
+            script, sent, last_id = real(conn, after_id, migrations)
             return script.replace('COMMIT;', 'INSERT INTO nope VALUES (1);\nCOMMIT;'), sent, last_id
         with mock.patch.object(backup_db, 'incrementScript', broken):
             with self.assertRaises(backup_db.BackupError):
@@ -179,8 +253,8 @@ class BackupTest(unittest.TestCase):
         self.add(2)
         real = backup_db.incrementScript
 
-        def lossy(conn, after_id):
-            script, sent, last_id = real(conn, after_id)
+        def lossy(conn, after_id, migrations=()):
+            script, sent, last_id = real(conn, after_id, migrations)
             kept = [l for l in script.split('\n') if not l.startswith('INSERT INTO "sensor_readings"')]
             return '\n'.join(kept), sent, last_id
         with mock.patch.object(backup_db, 'incrementScript', lossy):

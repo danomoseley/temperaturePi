@@ -5,16 +5,18 @@ The old job rsynced the live 1 GB sensor_values.db every hour: rsync read and ch
 file on the Pi to send a few KB, and copied it while the 5-minute run was writing, which left a
 corrupt copy on the server. Instead:
 
-  hourly (incremental) - the small files (RRDs, state, config.py) by rsync; then the sensor_readings
-      rows newer than the server copy's max(id), plus the other (small) tables in full, applied to
+  hourly (incremental) - the small files (RRDs, state, config.py) by rsync; then the schema
+      migrations the server copy hasn't had (migrations/, by PRAGMA user_version), the
+      sensor_readings rows newer than its max(id), and the other (small) tables in full, applied to
       the server copy in one sqlite3 transaction over ssh. A few KB, a few seconds.
   snapshot - a consistent copy made with VACUUM INTO (WAL mode, so it doesn't block the 5-minute
       writes), copied over, checked with PRAGMA quick_check on the server, then swapped in; the
-      copy it replaces is kept as sensor_values.db.prev. Taken instead of an incremental whenever the
-      server copy is missing, fails quick_check, has a different schema (a new table or column), is
-      ahead of the Pi, or is too far behind. On a Pi 1 it takes ~25 minutes for 1 GB and slows the
-      5-minute runs meanwhile, so it isn't scheduled by default. The incremental can't see edits to
-      old rows; after changing old rows by hand, run backup_db.py --full.
+      copy it replaces is kept as sensor_values.db.prev. On a Pi 1 it takes ~25 minutes for 1 GB and
+      slows the 5-minute runs meanwhile, so it only runs when needed: right away when the server copy
+      is missing or fails quick_check (there's no good backup), and at snapshot_hour (04:17) when the
+      schema differs other than by migrations (changed by hand), or the copy is ahead of the Pi or
+      too far behind; until then the hourly run only copies the small files. The incremental can't
+      see edits to old rows; after changing old rows by hand, run backup_db.py --full.
 
 The server needs ssh access for config['remote']['user'], plus sqlite3 and rsync. With sqlite3 3.43
 or newer there, readings are copied bit-exact; older versions can be off in the last binary digit.
@@ -42,6 +44,7 @@ import sys
 import tempfile
 import time
 import traceback
+from datetime import datetime
 
 from config import config
 import utils
@@ -166,15 +169,17 @@ def syncSmallFiles(remote):
 
 
 class RemoteStatus:
-    def __init__(self, problem=None, max_id=None, schema=None):
-        self.problem = problem      # why the copy can't take an incremental, or None
+    def __init__(self, problem=None, max_id=None, schema=None, version=None):
+        self.problem = problem      # why the copy is unusable (missing, damaged), or None
         self.max_id = max_id
         self.schema = schema
+        self.version = version      # PRAGMA user_version: the last migration applied
 
 
 def remoteStatus(remote):
     db = shlex.quote(DB_NAME)
-    sql = shlex.quote('PRAGMA quick_check(1); SELECT coalesce(max(id), 0) FROM sensor_readings; %s;' % SCHEMA_SQL)
+    sql = shlex.quote('PRAGMA quick_check(1); PRAGMA user_version; SELECT coalesce(max(id), 0) FROM sensor_readings; '
+                      '%s;' % SCHEMA_SQL)
     out = remote.run('cd %s 2>/dev/null && test -f %s || { echo MISSING; exit 0; }\n'
                      'sqlite3 -readonly -batch %s %s 2>&1 || echo UNREADABLE'
                      % (shlex.quote(remote.db_dir), db, db, sql))
@@ -186,16 +191,16 @@ def remoteStatus(remote):
     if lines[0] != 'ok':
         return RemoteStatus('server copy failed quick_check: %s' % lines[0][:300])
     try:
-        max_id = int(lines[1])
+        version, max_id = int(lines[1]), int(lines[2])
     except (IndexError, ValueError):
         return RemoteStatus('unexpected reply from the server: %s' % out[:300])
-    return RemoteStatus(None, max_id, '\n'.join(lines[2:]))
+    return RemoteStatus(None, max_id, '\n'.join(lines[3:]), version)
 
 
-def incrementScript(conn, after_id):
+def incrementScript(conn, after_id, migrations=()):
     """(SQL script, rows sent, max id) bringing a copy at max(id) after_id up to date, read in one
-    consistent read transaction."""
-    lines = ['BEGIN;']
+    consistent read transaction; migrations ([(version, path)]) run first, in the same transaction."""
+    lines = ['BEGIN;'] + [utils.migrationScript(version, path) for version, path in migrations]
     sent = 0
     last_id = after_id
     conn.execute('BEGIN')
@@ -224,8 +229,8 @@ def incrementScript(conn, after_id):
     return '\n'.join(lines), sent, last_id
 
 
-def sendIncrement(remote, conn, after_id):
-    script, sent, last_id = incrementScript(conn, after_id)
+def sendIncrement(remote, conn, after_id, migrations=()):
+    script, sent, last_id = incrementScript(conn, after_id, migrations)
     out = remote.run('sqlite3 -bail -batch %s' % shlex.quote(os.path.join(remote.db_dir, DB_NAME)), input=script)
     reported = out.strip().split('\n')[-1] if out.strip() else ''
     if reported != str(last_id):
@@ -261,43 +266,81 @@ def snapshot(remote, conn):
             os.remove(SNAPSHOT_PATH)
 
 
-def backup(remote, full=False):
+def backup(remote, full=False, now=None):
     """One backup run. Returns a one-line summary; raises BackupError (or OSError, sqlite3.Error)."""
     with remote:
-        return _backup(remote, full)
+        return _backup(remote, full, now or datetime.now())
 
 
-def _backup(remote, full):
+def _pendingMigrations(server_version, local_version):
+    pending = [(v, p) for v, p in utils.migrations() if server_version < v <= local_version]
+    if [v for v, _ in pending] != list(range(server_version + 1, local_version + 1)):
+        return None   # files missing for some versions (e.g. the code is older than the database)
+    return pending
+
+
+def _whySnapshot(conn, status, local_version):
+    """(reason, migrations to replay): a reason means the copy needs a snapshot at snapshot_hour."""
+    if status.version > local_version:
+        return 'server copy is at schema version %d, the Pi at %d' % (status.version, local_version), ()
+    pending = ()
+    if status.version < local_version:
+        pending = _pendingMigrations(status.version, local_version)
+        if pending is None:
+            return 'migration files for versions %d-%d are missing' % (status.version + 1, local_version), ()
+    elif status.schema != localSchema(conn):
+        return 'schema changed outside migrations', ()
+    local_max = conn.execute('SELECT coalesce(max(id), 0) FROM sensor_readings').fetchone()[0]
+    if status.max_id > local_max:
+        return 'server copy is ahead of the Pi (%d > %d)' % (status.max_id, local_max), ()
+    if local_max - status.max_id > MAX_INCREMENTAL_ROWS:
+        behind = conn.execute('SELECT count(*) FROM sensor_readings WHERE id > ?', (status.max_id,)).fetchone()[0]
+        if behind > MAX_INCREMENTAL_ROWS:
+            return 'server copy is %d readings behind' % behind, ()
+    return None, pending
+
+
+def _snapshot(remote, conn, reason, started):
+    utils.setState('backup_snapshot_attempt', time.time())
+    try:
+        snapshot(remote, conn)
+    except Exception as e:
+        utils.setState('backup_snapshot_error', str(e)[:500])
+        raise
+    utils.setState('backup_snapshot_error', None)
+    return 'snapshot (%s) in %.0f s' % (reason, time.monotonic() - started)
+
+
+def _backup(remote, full, now):
     started = time.monotonic()
     syncSmallFiles(remote)
     conn = localConnection()
     try:
-        reason = 'scheduled' if full else None
-        if not reason:
-            status = remoteStatus(remote)
-            reason = status.problem
-            if not reason and status.schema != localSchema(conn):
-                reason = 'schema changed'
-            if not reason:
-                local_max = conn.execute('SELECT coalesce(max(id), 0) FROM sensor_readings').fetchone()[0]
-                if status.max_id > local_max:
-                    reason = 'server copy is ahead of the Pi (%d > %d)' % (status.max_id, local_max)
-                elif local_max - status.max_id > MAX_INCREMENTAL_ROWS:
-                    behind = conn.execute('SELECT count(*) FROM sensor_readings WHERE id > ?',
-                                          (status.max_id,)).fetchone()[0]
-                    if behind > MAX_INCREMENTAL_ROWS:
-                        reason = 'server copy is %d readings behind' % behind
-            if reason:
-                last_try = utils.getState('backup_snapshot_attempt', 0) or 0
-                if time.time() - last_try < SNAPSHOT_RETRY_SECONDS:
-                    raise BackupError('server copy needs a snapshot (%s); the last attempt was under %d hours ago'
-                                      % (reason, SNAPSHOT_RETRY_SECONDS // 3600))
+        if full:
+            return _snapshot(remote, conn, 'scheduled', started)
+        status = remoteStatus(remote)
+        if status.problem:     # no good backup at all: don't wait for the night
+            last_try = utils.getState('backup_snapshot_attempt', 0) or 0
+            if time.time() - last_try < SNAPSHOT_RETRY_SECONDS:
+                raise BackupError('server copy needs a snapshot (%s); the last attempt was under %d hours ago'
+                                  % (status.problem, SNAPSHOT_RETRY_SECONDS // 3600))
+            return _snapshot(remote, conn, status.problem, started)
+        local_version = conn.execute('PRAGMA user_version').fetchone()[0]
+        reason, pending = _whySnapshot(conn, status, local_version)
         if reason:
-            utils.setState('backup_snapshot_attempt', time.time())
-            snapshot(remote, conn)
-            return 'snapshot (%s) in %.0f s' % (reason, time.monotonic() - started)
-        sent, last_id = sendIncrement(remote, conn, status.max_id)
-        return 'sent %d readings (up to id %d) in %.1f s' % (sent, last_id, time.monotonic() - started)
+            hour = settings()['snapshot_hour']
+            if now.hour == hour:
+                return _snapshot(remote, conn, reason, started)
+            error = utils.getState('backup_snapshot_error', None)
+            if error:          # counts as a failure, so repeated ones are emailed
+                raise BackupError('server copy needs a snapshot (%s); the last one failed: %s' % (reason, error))
+            return 'small files only; the database copy waits for the %02d:%02d snapshot (%s)' % (
+                hour, settings()['minute'], reason)
+        sent, last_id = sendIncrement(remote, conn, status.max_id, pending)
+        summary = 'sent %d readings (up to id %d) in %.1f s' % (sent, last_id, time.monotonic() - started)
+        if pending:
+            summary += '; applied migrations %s' % ', '.join(str(v) for v, _ in pending)
+        return summary
     finally:
         conn.close()
 
@@ -314,7 +357,7 @@ class BackupJob:
     def run(self, now):
         s = settings()
         try:
-            summary = backup(self.remote, full=isSnapshotTime(now, s))
+            summary = backup(self.remote, full=isSnapshotTime(now, s), now=now)
         except Exception as e:
             self.failures += 1
             self.log('backup failed:\n' + traceback.format_exc())
