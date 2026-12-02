@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 import json
 import os
+import subprocess
 from subprocess import getstatusoutput
 from config import config
 from datetime import datetime, timedelta
@@ -24,8 +25,9 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
     overall_tic = time.perf_counter()
 
     start_time = datetime.now()
-    
+
     data = {}
+    errors = []
 
     if process_radon_sensors is None:
         process_radon_sensors = start_time.minute < 5
@@ -50,10 +52,16 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
 
     if 'mqtt' in config and 'host' in config['mqtt']:
         site_slug = config['site_display_name'].lower().replace(' ', '_')
-        command = '/usr/bin/mosquitto_pub -t temperaturePi/%s/sensors -h %s -m \'%s\'' % (site_slug, config['mqtt']['host'], json.dumps(data))
-        status, message = getstatusoutput(command)
-        if status != 0:
-            errors.append('Error running %s - %d - %s' % (command, status, message))
+        # Argument list, not a shell string, so quotes in the JSON can't break the command.
+        # A failed publish (broker down) is printed and the run carries on to the graphs and upload.
+        command = ['/usr/bin/mosquitto_pub', '-t', 'temperaturePi/%s/sensors' % site_slug,
+                   '-h', config['mqtt']['host'], '-m', json.dumps(data)]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            if result.returncode != 0:
+                errors.append('MQTT publish failed - %d - %s' % (result.returncode, result.stderr.strip()))
+        except (OSError, subprocess.TimeoutExpired) as e:
+            errors.append('MQTT publish failed - %s' % e)
 
     if os.path.isfile(os.path.join(DIR, 'database', 'radon.rrd')):
         if process_radon_sensors:
@@ -129,6 +137,9 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
         lake_temp.checkCalmness()
         toc = time.perf_counter()
         print(f"Check lake calmness took {toc - tic:0.4f} seconds")
+
+    for error in errors:
+        print(error)
 
     overall_toc = time.perf_counter()
     print(f"Total processing took {overall_toc - overall_tic:0.4f} seconds")
