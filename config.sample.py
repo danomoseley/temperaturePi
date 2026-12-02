@@ -61,6 +61,11 @@ config = {
             'max_f': 250
         }
     },
+    # Alert emails: each problem is emailed once, repeated every alert_repeat_hours while it lasts,
+    # and a "Recovered" email is sent when it clears. A below-threshold alert clears only once the
+    # temperature is alert_hysteresis degrees above the threshold.
+    'alert_repeat_hours': 4,
+    'alert_hysteresis': 1.0,
     'humidity_sensors': {
         14: {
             'name': 'Living Room',

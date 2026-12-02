@@ -10,7 +10,7 @@ import sqlite3
 import time
 from config import config
 from subprocess import getstatusoutput
-from utils import sendAlertEmail, getExceptionInfo
+from utils import processAlerts, getActiveAlertKeys, getExceptionInfo
 from utils import dbConnection
 from thermostat import runThermostat
 
@@ -138,9 +138,13 @@ def readW1Sensor(data_file_path):
     return (raw / 1000) * 9 / 5 + 32, None
 
 def readSensors():
-    errors = []
+    """Returns (data, alerts). alerts is {key: message} for every problem that is true right now;
+    utils.processAlerts emails each one once, and again when it recovers."""
+    alerts = {}
     data = {}
     thermostat_data = []
+    active_alerts = getActiveAlertKeys()
+    hysteresis = config.get('alert_hysteresis', 1.0)
 
     rrd_orders = [c['rrd_order'] for c in config['temp_sensors'].values() if 'rrd_order' in c]
     temps = ['NaN'] * (max(rrd_orders) if rrd_orders else 0)
@@ -180,8 +184,8 @@ def readSensors():
 
         # One bad read that a retry fixes is normal on a long 1-wire bus; only alert if all 5 fail.
         if temp_f is None:
-            errors.append('%s sensor %s: 5 failed reads, last: %s' % (
-                sensor_config['name'], sensor_id, reason))
+            alerts['read_failed:%s' % sensor_id] = '%s sensor %s: 5 failed reads, last: %s' % (
+                sensor_config['name'], sensor_id, reason)
             continue
 
         addTemp(sensor_id, temp_f)
@@ -192,12 +196,21 @@ def readSensors():
             temps[sensor_config['rrd_order']-1] = temp_f
 
         threshold = sensor_config.get('alert_threshold')
-        if threshold and temp_f < float(threshold):
-            errors.append("%s current temp %.1f is below threshold of %s" % (sensor_config['name'], temp_f, threshold))
+        if threshold:
+            threshold = float(threshold)
+            key = 'below_threshold:%s' % sensor_id
+            # Once alerting, stay in alert until it's back above threshold + hysteresis,
+            # so a reading hovering at the threshold doesn't send alert/recovered pairs all night.
+            limit = threshold + hysteresis if key in active_alerts else threshold
+            if temp_f < limit:
+                if temp_f < threshold:
+                    alerts[key] = "%s current temp %.1f is below threshold of %s" % (sensor_config['name'], temp_f, threshold)
+                else:
+                    alerts[key] = "%s current temp %.1f, back above %s but not yet %s" % (sensor_config['name'], temp_f, threshold, threshold + hysteresis)
 
     for x, missing_sensor_config in config['temp_sensors'].items():
         if x not in present and not missing_sensor_config.get('disabled', False):
-            errors.append('%s sensor missing (%s)' % (missing_sensor_config['name'], x))
+            alerts['missing:%s' % x] = '%s sensor missing (%s)' % (missing_sensor_config['name'], x)
 
     if temps:
         DIR = os.path.dirname(os.path.realpath(__file__))
@@ -206,13 +219,14 @@ def readSensors():
         command = '/usr/bin/rrdtool update %s N:%s' % (rrd_path, temp_values)
         status, message = getstatusoutput(command)
         if status != 0:
-            errors.append('Error running %s - %d - %s' % (command, status, message))
+            alerts['rrd_update'] = 'Error running %s - %d - %s' % (command, status, message)
 
     if thermostat_data:
         thermostat_errors = runThermostat(thermostat_data)
-        errors = errors + thermostat_errors
+        if thermostat_errors:
+            alerts['thermostat'] = '\n'.join(thermostat_errors)
 
-    return (data, errors)
+    return (data, alerts)
 
 def getDailySensorReadingMetrics():
     conn = dbConnection()
@@ -240,18 +254,19 @@ def process():
     if db_is_new:
         provisionDatabase()
 
-    errors = []
+    alerts = {}
     data = {}
+    partial = False
     try:
-        data, sensor_errors = readSensors()
-        errors.extend(sensor_errors)
+        data, alerts = readSensors()
     except Exception as e:
-        errors.append(getExceptionInfo(e))
+        alerts['exception:temperature'] = getExceptionInfo(e)
+        partial = True
 
-    if len(errors):
-        if 'gmail' in config:
-            sendAlertEmail(errors)
-        print('\n'.join(errors))
+    for message in alerts.values():
+        print(message)
+    if 'gmail' in config:
+        processAlerts(alerts, partial=partial)
 
     #getDailySensorReadingMetrics()
     return data

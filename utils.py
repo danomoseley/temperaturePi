@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 
 from config import config
+import json
 import smtplib
+import time
 import sqlite3
 from datetime import datetime
 import sys, os, traceback
@@ -29,6 +31,61 @@ def sendAlertEmail(errors):
         # Print the real reason (offline, expired app password, ...) instead of hiding it.
         print('SMTP error: %s: %s' % (type(e).__name__, e))
         return False
+
+def _alertStatePath():
+    DIR = os.path.dirname(os.path.realpath(__file__))
+    return os.path.join(DIR, 'database', 'alert_state.json')
+
+def getActiveAlertKeys():
+    """Keys of the alerts that have been emailed and haven't recovered yet."""
+    try:
+        with open(_alertStatePath()) as f:
+            return set(json.load(f))
+    except (OSError, ValueError):
+        return set()
+
+def processAlerts(alerts, partial=False):
+    """Email alerts once instead of on every run.
+
+    alerts is {key: message} for every condition that is true right now. A new key is emailed
+    right away; a key that stays active is re-sent every config['alert_repeat_hours'] (default 4);
+    when a key goes away, one "Recovered" email is sent. If an email can't be sent (offline), the
+    state isn't updated, so it is tried again on the next run.
+    partial=True means the check didn't finish (it crashed), so a missing key doesn't mean recovered.
+    """
+    path = _alertStatePath()
+    try:
+        with open(path) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+
+    now = time.time()
+    repeat_seconds = config.get('alert_repeat_hours', 4) * 3600
+    to_send = [k for k in alerts if k not in state or now - state[k]['sent'] >= repeat_seconds]
+    cleared = [] if partial else [k for k in state if k not in alerts]
+
+    if to_send:
+        lines = [alerts[k] for k in to_send]
+        others = [alerts[k] for k in alerts if k not in to_send]
+        if others:
+            lines += ['', 'Still active:'] + others
+        if sendAlertEmail(lines):
+            for k in to_send:
+                state[k] = {'sent': now, 'message': alerts[k]}
+
+    if cleared:
+        lines = ['Recovered: %s' % state[k]['message'] for k in cleared]
+        if alerts:
+            lines += ['', 'Still active:'] + list(alerts.values())
+        if sendAlertEmail(lines):
+            for k in cleared:
+                del state[k]
+
+    tmp = path + '.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(state, f, indent=1)
+    os.replace(tmp, path)
 
 def convert_c_to_f(temp_c):
     return 9.0/5.0 * float(temp_c) + 32.0
