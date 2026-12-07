@@ -1,5 +1,8 @@
 """Shared test setup: a fake config module and stubs for hardware/cloud libraries.
 
+The tests must also pass on Python 3.7 (camp and quest run Raspbian buster): read mock calls as
+call_args[0] / call_args[1], not .args / .kwargs (3.8+).
+
 Import this before any project module. It replaces `config` (config.py is per-site and not in
 git) with TEST_CONFIG, and stubs pyHS100 so the tests run on any machine, not just the Pi.
 """

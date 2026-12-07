@@ -308,7 +308,7 @@ class BackupJobTest(unittest.TestCase):
             self.job.run(datetime(2026, 12, 6, 4, 17))    # Sunday 04:17
             self.job.run(datetime(2026, 12, 6, 5, 17))
             self.job.run(datetime(2026, 12, 7, 4, 17))    # Monday
-        self.assertEqual([c.kwargs['full'] for c in run.call_args_list], [True, False, False])
+        self.assertEqual([c[1]['full'] for c in run.call_args_list], [True, False, False])
 
     def test_snapshot_schedule_is_configurable(self):
         support.reset_config(backup={'snapshot_weekday': None})
@@ -325,10 +325,10 @@ class RemoteCommandTest(unittest.TestCase):
             with remote:
                 remote.run('true')
                 remote.rsync(['a', remote.dest('/b')])
-        master, command, rsync, close = [c.args[0] for c in run.call_args_list]
+        master, command, rsync, close = [c[0][0] for c in run.call_args_list]
         self.assertIn('ControlMaster=yes', master)
         self.assertIn('-f', master)
-        self.assertEqual(run.call_args_list[0].kwargs['stderr'], backup_db.subprocess.DEVNULL)
+        self.assertEqual(run.call_args_list[0][1]['stderr'], backup_db.subprocess.DEVNULL)
         control = [a for a in master if a.startswith('ControlPath=')]
         self.assertEqual(len(control), 1)
         self.assertIn(control[0], command)

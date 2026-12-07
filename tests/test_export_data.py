@@ -73,7 +73,7 @@ class ExportAndUploadTest(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(sorted(files), ['charts.json', 'temp_day.json', 'temp_year.json'])
         self.assertEqual(files['charts.json'], {'charts': ['temp']})
-        command = run.call_args_list[0].args[0]
+        command = run.call_args_list[0][0][0]
         self.assertEqual(command[:7], ['rrdtool', 'xport', '--json', '--start', '-1d', '--end', 'now'])
         self.assertIn('XPORT:well:well', command)
 
@@ -93,7 +93,7 @@ class ExportAndUploadTest(unittest.TestCase):
         self.assertEqual(files['charts.json'], {'charts': ['temp', 'lake_temp'],
                                                 'sources': {'lake_temp': 'https://redcamp.example.com/data/'}})
         self.assertEqual(sorted(files), ['charts.json', 'temp_day.json'])
-        self.assertTrue(all('lake_temp.rrd' not in ' '.join(c.args[0]) for c in run.call_args_list))
+        self.assertTrue(all('lake_temp.rrd' not in ' '.join(c[0][0]) for c in run.call_args_list))
 
     def test_failed_xport_is_an_error_not_a_crash(self):
         failed = mock.Mock(returncode=1, stdout='', stderr="ERROR: No DS called 'x'")
@@ -107,7 +107,7 @@ class ExportAndUploadTest(unittest.TestCase):
         s3 = mock.Mock()
         errors = export_data.uploadData({'temp_day.json': {'id': 'temp'}}, s3, 'bucket')
         self.assertEqual(errors, [])
-        kw = s3.put_object.call_args.kwargs
+        kw = s3.put_object.call_args[1]
         self.assertEqual((kw['Key'], kw['ContentEncoding'], kw['CacheControl'], kw['ContentType']),
                          ('data/temp_day.json', 'gzip', 'max-age=60', 'application/json'))
         self.assertEqual(json.loads(gzip.decompress(kw['Body'])), {'id': 'temp'})
@@ -120,7 +120,7 @@ class ExportAndUploadTest(unittest.TestCase):
             self.assertEqual(export_data.s3Prefix(), expected)
             s3 = mock.Mock()
             export_data.uploadData({'charts.json': {}}, s3, 'bucket')
-            self.assertEqual(s3.put_object.call_args.kwargs['Key'], expected + 'data/charts.json')
+            self.assertEqual(s3.put_object.call_args[1]['Key'], expected + 'data/charts.json')
 
     def test_upload_failure_reported(self):
         s3 = mock.Mock()

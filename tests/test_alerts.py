@@ -104,7 +104,7 @@ class SendAlertEmailTest(unittest.TestCase):
         with mock.patch('smtplib.SMTP') as smtp:
             self.assertTrue(utils.sendAlertEmail(['Subject line', 'body']))
         smtp.assert_called_once_with('smtp.gmail.com', 587, timeout=30)
-        msg = smtp.return_value.sendmail.call_args.args[2]
+        msg = smtp.return_value.sendmail.call_args[0][2]
         self.assertTrue(msg.startswith('Subject: [ALERT] Subject line'))
 
     def test_prints_real_error_and_returns_false(self):
@@ -112,7 +112,7 @@ class SendAlertEmailTest(unittest.TestCase):
         with mock.patch('smtplib.SMTP') as smtp, mock.patch('builtins.print') as printed:
             smtp.return_value.login.side_effect = error
             self.assertFalse(utils.sendAlertEmail(['x']))
-        self.assertIn('SMTPAuthenticationError', printed.call_args.args[0])
+        self.assertIn('SMTPAuthenticationError', printed.call_args[0][0])
 
 
 if __name__ == '__main__':

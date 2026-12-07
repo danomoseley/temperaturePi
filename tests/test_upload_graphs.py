@@ -47,7 +47,7 @@ class MqttPublishTest(unittest.TestCase):
         with mock.patch('subprocess.run', return_value=failed), mock.patch('builtins.print') as printed:
             self.process()
         self.stubs['graphs'].createGraphs.assert_called()
-        output = [c.args[0] for c in printed.call_args_list]
+        output = [c[0][0] for c in printed.call_args_list]
         self.assertIn('MQTT publish failed - 1 - Connection refused', output)
 
     def test_missing_mosquitto_pub_does_not_stop_the_run(self):
@@ -72,13 +72,13 @@ class MqttPublishTest(unittest.TestCase):
                             process_radon_sensors=False, s3=mock.Mock(), publish=lambda t, p: False)
         self.stubs['graphs'].createGraphs.assert_called()
         self.assertIn('MQTT publish failed - not connected to broker.invalid',
-                      [c.args[0] for c in printed.call_args_list])
+                      [c[0][0] for c in printed.call_args_list])
 
     def test_payload_with_quote_is_one_argument(self):
         ok = subprocess.CompletedProcess([], 0, '', '')
         with mock.patch('subprocess.run', return_value=ok) as run, mock.patch('builtins.print'):
             self.process()
-        command = run.call_args.args[0]
+        command = run.call_args[0][0]
         self.assertEqual(command[:5], ['/usr/bin/mosquitto_pub', '-t', 'temperaturePi/test_camp/sensors',
                                        '-h', 'broker.invalid'])
         self.assertEqual(json.loads(command[command.index('-m') + 1]),
@@ -90,7 +90,7 @@ class MqttPublishTest(unittest.TestCase):
         with mock.patch('os.path.isfile', side_effect=lambda p: os.path.basename(p) in ('temp.rrd', 'lake_temp.rrd')), \
              mock.patch('subprocess.run', return_value=ok) as run, mock.patch('builtins.print'):
             self.process()
-        command = run.call_args.args[0]
+        command = run.call_args[0][0]
         payload = json.loads(command[command.index('-m') + 1])
         self.assertEqual(payload['lake'], {'temp_0m': [41.2, 'f'], 'windsp': [3.1, 'm/s']})
 
@@ -129,7 +129,7 @@ class DataAndPngTest(unittest.TestCase):
             self.ug.process()
 
     def exported_ranges(self):
-        return self.stubs['export_data'].exportData.call_args.args[0]
+        return self.stubs['export_data'].exportData.call_args[0][0]
 
     def test_daily_data_every_run(self):
         self.run_at(14, 20)
@@ -159,8 +159,8 @@ class DataAndPngTest(unittest.TestCase):
         boto3.client.assert_called_once_with('s3')
         boto3.resource.assert_not_called()
         client = boto3.client.return_value
-        self.assertIs(self.stubs['export_data'].uploadData.call_args.args[1], client)
-        self.assertEqual(client.upload_file.call_args.args[1:], ('bucket', 'latest_graphs/temp_daily_mobile.png'))
+        self.assertIs(self.stubs['export_data'].uploadData.call_args[0][1], client)
+        self.assertEqual(client.upload_file.call_args[0][1:], ('bucket', 'latest_graphs/temp_daily_mobile.png'))
 
     def test_png_graphs_false_draws_nothing(self):
         support.TEST_CONFIG['png_graphs'] = False

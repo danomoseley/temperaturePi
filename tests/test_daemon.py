@@ -143,7 +143,7 @@ class ScheduleAndIsolationTest(unittest.TestCase):
              mock.patch.object(daemon.lake_temp, 'checkBuoy'), \
              mock.patch('builtins.print') as printed:
             daemon.runSlowJob(None, None, now=datetime(2026, 12, 2, 14, 20))
-        self.assertIn('boom', printed.call_args.args[0])
+        self.assertIn('boom', printed.call_args[0][0])
 
     def test_fast_loop_survives_errors_and_stops(self):
         stop = mock.Mock()

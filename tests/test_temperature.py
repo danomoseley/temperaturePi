@@ -163,8 +163,8 @@ class ReadSensorsTest(unittest.TestCase):
         with mock.patch('builtins.open', side_effect=PermissionError), \
              mock.patch('subprocess.run', return_value=mock.Mock(returncode=0)) as run:
             self.assertTrue(temperature._writeTrigger('/sys/x/therm_bulk_read'))
-        self.assertEqual(run.call_args.args[0], ['sudo', '-n', 'tee', '/sys/x/therm_bulk_read'])
-        self.assertEqual(run.call_args.kwargs['input'], 'trigger\n')
+        self.assertEqual(run.call_args[0][0], ['sudo', '-n', 'tee', '/sys/x/therm_bulk_read'])
+        self.assertEqual(run.call_args[1]['input'], 'trigger\n')
 
     def test_one_bad_read_then_good_is_not_an_alert(self):
         real = temperature.readW1Sensor
@@ -232,9 +232,9 @@ class ProcessTest(unittest.TestCase):
         with mock.patch.object(temperature, 'readSensors', side_effect=ZeroDivisionError('boom')), \
              mock.patch.object(temperature, 'processAlerts') as process_alerts:
             self.assertEqual(temperature.process(), {})
-        alerts = process_alerts.call_args.args[0]
+        alerts = process_alerts.call_args[0][0]
         self.assertIn('boom', alerts['exception:temperature'])
-        self.assertTrue(process_alerts.call_args.kwargs['partial'])
+        self.assertTrue(process_alerts.call_args[1]['partial'])
 
     def test_no_gmail_config_means_no_email(self):
         del support.TEST_CONFIG['gmail']
