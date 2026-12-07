@@ -22,7 +22,10 @@
 #
 # https://airthings.com
 
-import bluepy.btle as btle
+try:   # only a site with Airthings radon sensors needs bluepy (requirements-optional.txt)
+    import bluepy.btle as btle
+except ImportError:
+    btle = None
 import argparse
 import os
 import signal
@@ -40,7 +43,7 @@ DIR = os.path.dirname(os.path.realpath(__file__))
 
 class Wave2():
 
-    CURR_VAL_UUID = btle.UUID("b42e4dcc-ade7-11e4-89d3-123b93f75cba")
+    CURR_VAL_UUID = "b42e4dcc-ade7-11e4-89d3-123b93f75cba"
 
     def __init__(self, serial_number):
         self._periph = None
@@ -73,7 +76,7 @@ class Wave2():
                 self.mac_addr = self.discover()
             try:
                 self._periph = btle.Peripheral(self.mac_addr)
-                self._char = self._periph.getCharacteristics(uuid=self.CURR_VAL_UUID)[0]
+                self._char = self._periph.getCharacteristics(uuid=btle.UUID(self.CURR_VAL_UUID))[0]
             except Exception:
                 if tries == retries:
                     raise
@@ -120,6 +123,8 @@ def writeReadingsToDb(readings):
 
 
 def readRadonSensors():
+    if btle is None:
+        raise RuntimeError('radon sensor support is not installed: pip install bluepy')
     errors = []
 
     rrd_path = os.path.join(DIR, 'database', 'radon.rrd')

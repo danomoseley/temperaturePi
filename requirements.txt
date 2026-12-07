@@ -1,6 +1,3 @@
+# Every site. Sensor-specific packages are in requirements-optional.txt.
 boto3
-pyHS100
-adafruit-circuitpython-bmp280
-RPi.GPIO
-bluepy
 paho-mqtt>=2.0

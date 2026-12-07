@@ -45,7 +45,7 @@
 - cd temperaturePi
 - sudo apt install rrdtool
 - sudo apt install python-pip libffi-dev libssl-dev
-- pip install -r requirements.txt
+- pip install -r requirements.txt, plus the lines of requirements-optional.txt for the sensors this site has (smart-plug thermostat, BMP280 pressure, Airthings radon)
 - Run setup.py
 - chmod 600 config.py
 - Run create_rrd.py

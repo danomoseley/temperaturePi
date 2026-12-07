@@ -5,15 +5,20 @@ import time
 from config import config
 from subprocess import getstatusoutput
 from utils import sendAlertEmail, getExceptionInfo
-import board
-import busio
-import adafruit_bmp280
+try:   # only a site with a BMP280 pressure sensor needs these (requirements-optional.txt)
+    import board
+    import busio
+    import adafruit_bmp280
+except (ImportError, NotImplementedError):
+    board = busio = adafruit_bmp280 = None
 from utils import convert_c_to_f
 
 DIR = os.path.dirname(os.path.realpath(__file__))
 
 def readPressureSensors():
     errors = []
+    if adafruit_bmp280 is None:
+        raise RuntimeError('pressure sensor support is not installed: pip install adafruit-circuitpython-bmp280')
     i2c = busio.I2C(board.SCL, board.SDA)
     sensor = adafruit_bmp280.Adafruit_BMP280_I2C(i2c)
 

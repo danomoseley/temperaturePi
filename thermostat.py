@@ -1,6 +1,9 @@
 #!/usr/bin/python3
 
-from pyHS100 import SmartPlug
+try:   # only a site whose thermostat switches a TP-Link smart plug needs pyHS100 (requirements-optional.txt)
+    from pyHS100 import SmartPlug
+except ImportError:
+    SmartPlug = None
 from datetime import datetime
 from config import config
 import utils
@@ -107,6 +110,8 @@ def runThermostat(thermostat_data):
                     verbose_errors.append("--Sensor satisfied, calling to turn off heat--")
                     sensors_satisfied += 1
 
+        if SmartPlug is None:
+            raise RuntimeError('smart plug support is not installed: pip install pyHS100')
         heat_plug = SmartPlug(heat_smart_plug_ip)
         heat_plug_state = heat_plug.state
         
