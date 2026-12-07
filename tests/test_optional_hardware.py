@@ -49,5 +49,25 @@ class OptionalHardwareTest(unittest.TestCase):
             sys.modules.update(saved)
 
 
+class GraphsWithFewSensorsTest(unittest.TestCase):
+    """Camp has no radon section and quest no pressure, wind or radon: the PNG step must still run
+    (Dec 7 2026: KeyError 'radon_sensors' stopped camp's first run on the new code)."""
+    def test_create_graphs_without_optional_sections(self):
+        import graphs
+        support.reset_config(site_display_name='Quest')
+        for key in ['humidity_sensors', 'pressure_sensors', 'radon_sensors', 'lake_temp_sensors',
+                    'wind_speed_sensors']:
+            support.TEST_CONFIG.pop(key, None)
+        for sensor in support.TEST_CONFIG['temp_sensors'].values():
+            sensor.setdefault('color', '#123456')   # real configs give every graphed sensor a color
+        ok = (0, '')
+        with mock.patch('os.path.isfile', side_effect=lambda p: p.endswith('temp.rrd')), \
+             mock.patch('os.path.exists', return_value=True), mock.patch('os.listdir', return_value=[]), \
+             mock.patch.object(graphs, 'getstatusoutput', return_value=ok) as run:
+            graphs.createGraphs(daily=True)
+        self.assertTrue(run.called)
+        self.assertTrue(all('temp.rrd' in c[0][0] for c in run.call_args_list))
+
+
 if __name__ == '__main__':
     unittest.main()

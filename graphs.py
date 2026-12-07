@@ -16,23 +16,23 @@ def createGraphs(daily=True, weekly=False, monthly=False, yearly=False, radon=Fa
     sorted_temp_sensor_ids = sorted(temp_sensors, key=lambda key: temp_sensors[key].get('display_order', 999))
     sorted_temp_sensors = [temp_sensors[k] for k in sorted_temp_sensor_ids if not temp_sensors[k].get('disabled', False) and 'rrd_order' in temp_sensors[k]]
 
-    humidity_sensors = config['humidity_sensors']
+    humidity_sensors = config.get('humidity_sensors', {})   # optional: a site without these has no such graphs
     sorted_humidity_sensor_ids = sorted(humidity_sensors, key=lambda key: humidity_sensors[key]['display_order'])
     sorted_humidity_sensors = [humidity_sensors[k] for k in sorted_humidity_sensor_ids if not humidity_sensors[k].get('disabled', False)]
 
-    pressure_sensors = config['pressure_sensors']
+    pressure_sensors = config.get('pressure_sensors', {})   # optional: a site without these has no such graphs
     sorted_pressure_sensor_ids = sorted(pressure_sensors, key=lambda key: pressure_sensors[key]['display_order'])
     sorted_pressure_sensors = [pressure_sensors[k] for k in sorted_pressure_sensor_ids if not pressure_sensors[k].get('disabled', False)]
 
-    radon_sensors = config['radon_sensors']
+    radon_sensors = config.get('radon_sensors', {})   # optional: a site without these has no such graphs
     sorted_radon_sensor_ids = sorted(radon_sensors, key=lambda key: radon_sensors[key]['display_order'])
     sorted_radon_sensors = [radon_sensors[k] for k in sorted_radon_sensor_ids if not radon_sensors[k].get('disabled', False)]
 
-    lake_temp_sensors = config['lake_temp_sensors']
+    lake_temp_sensors = config.get('lake_temp_sensors', {})   # optional: a site without these has no such graphs
     sorted_lake_temp_sensor_ids = sorted(lake_temp_sensors, key=lambda key: lake_temp_sensors[key]['display_order'])
     sorted_lake_temp_sensors = [lake_temp_sensors[k] for k in sorted_lake_temp_sensor_ids if not lake_temp_sensors[k].get('disabled', False)]
 
-    wind_speed_sensors = config['wind_speed_sensors']
+    wind_speed_sensors = config.get('wind_speed_sensors', {})   # optional: a site without these has no such graphs
     sorted_wind_speed_sensor_ids = sorted(wind_speed_sensors, key=lambda key: wind_speed_sensors[key]['display_order'])
     sorted_wind_speed_sensors = [wind_speed_sensors[k] for k in sorted_wind_speed_sensor_ids if not wind_speed_sensors[k].get('disabled', False)]
 
