@@ -48,6 +48,20 @@ class OptionalHardwareTest(unittest.TestCase):
                 sys.modules.pop(m, None)
             sys.modules.update(saved)
 
+    def test_daemon_imports_without_paho(self):
+        # paho-mqtt is only for sites with config['mqtt'] (red camp feeding Home Assistant)
+        missing = ['paho', 'paho.mqtt', 'paho.mqtt.client', 'board', 'busio', 'adafruit_bmp280',
+                   'bluepy', 'bluepy.btle', 'pyHS100']
+        names = ['pressure', 'radon', 'thermostat', 'temperature', 'upload_graphs', 'mqtt_client']
+        saved = {m: sys.modules.pop(m) for m in names if m in sys.modules}
+        try:
+            with mock.patch.dict(sys.modules, {'boto3': mock.MagicMock()}):
+                load_fresh('temperaturepi_daemon', missing)
+        finally:
+            for m in names:
+                sys.modules.pop(m, None)
+            sys.modules.update(saved)
+
 
 class GraphsWithFewSensorsTest(unittest.TestCase):
     """Camp has no radon section and quest no pressure, wind or radon: the PNG step must still run

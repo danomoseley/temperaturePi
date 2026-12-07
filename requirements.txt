@@ -1,3 +1,2 @@
-# Every site. Sensor-specific packages are in requirements-optional.txt.
+# Every site. Sensor- and feature-specific packages are in requirements-optional.txt.
 boto3
-paho-mqtt>=2.0

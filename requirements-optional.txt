@@ -1,4 +1,5 @@
-# Only for sites with these sensors; install the lines you need, e.g. pip install pyHS100
+# Only for sites with these sensors or features; install the lines you need, e.g. pip install pyHS100
 pyHS100                         # thermostat switching a TP-Link smart plug
 adafruit-circuitpython-bmp280   # BMP280 air pressure sensor (pressure_sensors)
 bluepy                          # Airthings Wave radon sensors (radon_sensors)
+paho-mqtt>=2.0                  # publishing readings to an MQTT broker (config['mqtt'], e.g. Home Assistant)
