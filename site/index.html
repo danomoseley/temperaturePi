@@ -138,8 +138,8 @@
     <p class="hint">
       <span class="for-mouse">Click a box above to switch charts. Drag across the chart to zoom in; double-click to
         zoom out. Click a name below the chart to hide or show its line.</span>
-      <span class="for-touch">Tap a box above to switch charts. Pinch the chart to zoom, drag it to move
-        along the time line, double-tap to zoom back out. Tap a name below the chart to hide or show its line.</span>
+      <span class="for-touch">Tap a box above to switch charts. Tap or drag along the chart to see the readings
+        at that time; pinch to zoom, double-tap to zoom back out. Tap a name below the chart to hide or show its line.</span>
     </p>
   </div>
 
@@ -496,15 +496,20 @@
     });
   }
 
-  // Touch (uPlot's own zoom is mouse-only): pinch to zoom around the fingers, drag sideways to move
-  // along the time line when zoomed in, double-tap to zoom back out. Vertical swipes are left to the
-  // browser, so the page still scrolls over the chart.
+  // Touch (uPlot's own zoom is mouse-only): a one-finger tap or sideways drag puts the cursor under the
+  // finger, so the table shows the readings at that time as it moves (like hovering with a mouse);
+  // two fingers pinch to zoom, and moving them together slides the zoomed view; double-tap zooms
+  // back out. Vertical swipes are left to the browser, so the page still scrolls over the chart.
   function touchZoom(u) {
     const over = u.over;
     over.style.touchAction = 'pan-y';
     const full = () => { const xs = u.data[0]; return [xs[0], xs[xs.length - 1]]; };
     const width = () => over.clientWidth || 1;
     const posX = clientX => clientX - over.getBoundingClientRect().left;
+    const pointAt = t => {
+      const r = over.getBoundingClientRect();
+      u.setCursor({ left: Math.min(Math.max(t.clientX - r.left, 0), r.width), top: Math.min(Math.max(t.clientY - r.top, 0), r.height) });
+    };
     // set the x range, kept inside the data and at least a few points wide
     const show = (min, max) => {
       const [lo, hi] = full(), xs = u.data[0];
@@ -540,14 +545,14 @@
       }
       if (g.pinch) return;
       const dx = ts[0].clientX - g.cx, dy = ts[0].clientY - g.cy;
-      if (!g.mode && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) g.mode = Math.abs(dx) > Math.abs(dy) ? 'pan' : 'scroll';
-      if (g.mode !== 'pan') return;
+      if (!g.mode && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) g.mode = Math.abs(dx) > Math.abs(dy) ? 'scrub' : 'scroll';
+      if (g.mode !== 'scrub') return;
       e.preventDefault();
-      const shift = dx * (g.max - g.min) / width();
-      show(g.min - shift, g.max - shift);   // drag right: earlier times come into view
+      pointAt(ts[0]);
     }, { passive: false });
     over.addEventListener('touchend', e => {
       if (g && !g.pinch && !g.mode && e.touches.length === 0) {   // a tap: two in a row zoom back out
+        pointAt(e.changedTouches[0]);
         const now = Date.now();
         if (now - lastTap < 350) {
           const [lo, hi] = full();
@@ -557,8 +562,9 @@
           lastTap = now;
         }
       }
-      begin(e);   // a finger left after a pinch carries on as a drag
-      if (g) g.mode = 'pan';
+      const wasPinch = g && g.pinch;
+      begin(e);
+      if (g && wasPinch) g.mode = 'done';   // the finger left after a pinch does nothing until lifted
     });
   }
 
