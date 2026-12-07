@@ -111,14 +111,17 @@
       .seg button { padding: 7px 12px; }
       .tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); column-gap: 6px; }
       .tile { padding: 7px 8px; }
-      table.legend { font-size: 1.15em; }
+      table.legend { font-size: 1.05em; }
       table.legend th, table.legend td { padding: 3px 0 3px 10px; }
       table.legend td.name { padding-left: 0; }
       table.legend .u { display: none; }
-      /* phones: each name on one line ("…" if it still doesn't fit), taking the width the numbers leave */
+      /* phones: full width, each name on one line at its own width ("…" past half the screen), and
+         the number columns sharing the rest evenly */
       table.legend { width: 100%; }
-      table.legend td.name { width: 100%; max-width: 0; }
-      table.legend td.name > div > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      table.legend td.name { white-space: nowrap; }
+      table.legend td.name > div > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                                                     min-width: 0; max-width: 42vw; }
+      table.legend th:not(:first-child) { width: 20%; }
       table.legend .swatch { flex: none; }
     }
     @media (max-width: 420px) {
