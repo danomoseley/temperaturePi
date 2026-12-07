@@ -469,6 +469,26 @@
     return px + 'px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif';
   }
 
+  // Left axis. A short unit goes on the tick labels (45°, 31%, 29.9") and the rotated title is left
+  // out, which saves its strip; a long one (m/s, pCi/L) keeps the title. The axis is as wide as its
+  // widest label instead of a fixed width.
+  const measureCtx = document.createElement('canvas').getContext('2d');
+  function yAxis(axis, d) {
+    const unit = (d.unit || '').trim();
+    const onTicks = unit.length <= 1;
+    const fmt = (u, vals) => vals.map(v => v.toFixed(tickDecimals(vals)) + (onTicks ? unit : ''));
+    return Object.assign({}, axis, {
+      values: fmt,
+      label: onTicks ? undefined : d.label,
+      labelSize: onTicks ? 0 : 24,
+      size: (u, vals) => {
+        measureCtx.font = axisFont();
+        const widest = Math.max(0, ...(vals || []).map(v => measureCtx.measureText(v).width));
+        return Math.ceil(widest) + 16;   // tick marks + gap
+      },
+    });
+  }
+
   function draw() {
     const d = c.data;
     const box = c.el.querySelector('.plot');
@@ -498,10 +518,7 @@
         axes: [
           // time axis: two lines of labels (time, then date), so size it from the font
           Object.assign({}, axis, { size: Math.round(axisPx() * 2.6 + 16) }),
-          Object.assign({}, axis, {
-            label: d.label, size: 70, labelSize: 26,
-            values: (u, vals) => vals.map(v => v.toFixed(tickDecimals(vals))),
-          }),
+          yAxis(axis, d),
         ],
         hooks: { setCursor: [u => renderLegend(u.cursor.idx)] },
       }, aligned, box);
