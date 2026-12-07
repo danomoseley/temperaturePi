@@ -94,6 +94,9 @@
     .swatch { display: inline-block; width: 0.75em; height: 0.75em; border-radius: 2px; vertical-align: middle;
               margin-right: 6px; position: relative; top: -1px; flex: none; }
     .hint { color: var(--muted); font-size: 0.8em; text-align: center; margin-top: 4px; }
+    /* the hint for how this device is used: mouse or touchscreen */
+    .hint .for-mouse { display: none; }
+    @media (hover: hover) and (pointer: fine) { .hint .for-mouse { display: inline; } .hint .for-touch { display: none; } }
 
     /* uPlot draws its own axes on canvas; keep its selection box visible in both themes */
     .u-select { background: rgba(127, 127, 127, 0.15); }
@@ -132,8 +135,12 @@
       <div class="plot"><div class="msg">Loading…</div></div>
       <table class="legend"></table>
     </div>
-    <p class="hint">Tap a reading to see its chart. Drag across the chart to zoom, double-click to reset.
-      Tap a name to hide or show it.</p>
+    <p class="hint">
+      <span class="for-mouse">Click a box above to switch charts. Drag across the chart to zoom in; double-click to
+        zoom out. Click a name below the chart to hide or show its line.</span>
+      <span class="for-touch">Tap a box above to switch charts. Swipe sideways across the chart to zoom in;
+        double-tap to zoom out. Tap a name below the chart to hide or show its line.</span>
+    </p>
   </div>
 
   <script>
@@ -489,6 +496,52 @@
     });
   }
 
+  // uPlot's drag-to-zoom and double-click reset only listen to the mouse; the same on a touchscreen:
+  // a sideways swipe selects a span and zooms to it, a double-tap zooms back out. Vertical swipes are
+  // left to the browser, so the page still scrolls over the chart.
+  function touchZoom(u) {
+    const over = u.over;
+    over.style.touchAction = 'pan-y';
+    const clear = () => u.setSelect({ left: 0, width: 0, top: 0, height: 0 }, false);
+    const posX = t => Math.min(Math.max(t.clientX - over.getBoundingClientRect().left, 0), over.clientWidth);
+    let start = null, mode = null, lastTap = 0;
+    over.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) { start = null; return; }
+      const t = e.touches[0];
+      start = { x: posX(t), cx: t.clientX, cy: t.clientY };
+      mode = null;
+    }, { passive: true });
+    over.addEventListener('touchmove', e => {
+      if (!start || e.touches.length !== 1) return;
+      const t = e.touches[0], dx = t.clientX - start.cx, dy = t.clientY - start.cy;
+      if (!mode && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) mode = Math.abs(dx) > Math.abs(dy) ? 'select' : 'scroll';
+      if (mode !== 'select') return;
+      e.preventDefault();
+      const x = posX(t);
+      u.setSelect({ left: Math.min(start.x, x), width: Math.abs(x - start.x), top: 0, height: over.clientHeight }, false);
+    }, { passive: false });
+    over.addEventListener('touchend', () => {
+      if (!start) return;
+      if (mode === 'select' && u.select.width > 10) {
+        const min = u.posToVal(u.select.left, 'x'), max = u.posToVal(u.select.left + u.select.width, 'x');
+        clear();
+        u.setScale('x', { min, max });
+      } else if (!mode) {   // a tap: two in a row zoom back out
+        const now = Date.now();
+        if (now - lastTap < 350) {
+          const xs = u.data[0];
+          u.setScale('x', { min: xs[0], max: xs[xs.length - 1] });
+          lastTap = 0;
+        } else {
+          lastTap = now;
+        }
+      } else {
+        clear();
+      }
+      start = null;
+    });
+  }
+
   function draw() {
     const d = c.data;
     const box = c.el.querySelector('.plot');
@@ -520,7 +573,7 @@
           Object.assign({}, axis, { size: Math.round(axisPx() * 2.6 + 16) }),
           yAxis(axis, d),
         ],
-        hooks: { setCursor: [u => renderLegend(u.cursor.idx)] },
+        hooks: { init: [touchZoom], setCursor: [u => renderLegend(u.cursor.idx)] },
       }, aligned, box);
       c.plotChart = d.id;
     }
