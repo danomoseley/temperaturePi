@@ -137,7 +137,8 @@
   <script>
   'use strict';
   // Chart data comes from export_data.py on the temperaturePi, uploaded to data/<chart>_<range>.json,
-  // and data/charts.json lists the charts this site has.
+  // and data/charts.json lists the charts this site has. Its "sources" maps a chart drawn from
+  // another site's data (linked_charts in config.py, e.g. red camp's lake) to that site's data/ URL.
   const TZ = {{timezone_json}};   // the site's time zone, whatever the viewer's
   const RANGES = [
     // refresh: how often to re-fetch (seconds)
@@ -155,6 +156,7 @@
   const YEAR = RANGES[3];
 
   let chartIds = [];        // from charts.json, in tile order
+  let sources = {};         // chart -> another site's data/ URL (charts.json "sources")
   const missing = new Set();  // charts listed but without data (not exported yet)
   const cache = {};         // 'temp_day' -> { data, at }; the tiles use the day files
   const inflight = {};      // key -> fetch in progress
@@ -222,7 +224,7 @@
     if (inflight[k]) return inflight[k];
     return inflight[k] = (async () => {
       try {
-        const res = await fetch(`data/${k}.json`, { cache: 'no-cache' });
+        const res = await fetch(`${sources[chart] || 'data/'}${k}.json`, { cache: 'no-cache' });
         if (res.status === 404 || res.status === 403) return { missing: true };   // not generated yet
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
@@ -282,7 +284,7 @@
       const e = cache[key(id, DAY)];
       if (!e) return `<button type="button" class="tile" data-chart="${id}" aria-pressed="${id === c.chart}"><div class="t">…</div></button>`;
       const d = e.data;
-      newest = Math.max(newest, d.generated);
+      if (!sources[id]) newest = Math.max(newest, d.generated);   // another site's data says nothing about this camp
       const latest = latestReading(d);
       if (!latest || Date.now() / 1000 - latest > RECENT_SECONDS) {
         return `<button type="button" class="tile" data-chart="${id}" aria-pressed="${id === c.chart}">` +
@@ -437,6 +439,12 @@
   }
 
   function plotHeight() { return window.innerWidth < 520 ? 280 : 360; }
+  // Enough decimals that neighbouring axis labels differ (ticks 0.5 apart: 41.0, 41.5, not 41, 42),
+  // the same for every label on the axis.
+  function tickDecimals(vals) {
+    const step = vals.length > 1 ? Math.abs(vals[1] - vals[0]) : 1;
+    return step > 0 ? Math.min(3, Math.max(0, Math.ceil(-Math.log10(step) - 1e-9))) : 0;
+  }
   function axisPx() { return Math.round(parseFloat(getComputedStyle(document.body).fontSize) * 0.9); }
   function axisFont() {
     const px = axisPx();
@@ -474,7 +482,7 @@
           Object.assign({}, axis, { size: Math.round(axisPx() * 2.6 + 16) }),
           Object.assign({}, axis, {
             label: d.label, size: 70, labelSize: 26,
-            values: (u, vals) => vals.map(v => v.toFixed(d.decimals > 1 ? 2 : (Math.abs(v) < 10 && v % 1 ? 1 : 0))),
+            values: (u, vals) => vals.map(v => v.toFixed(tickDecimals(vals))),
           }),
         ],
         hooks: { setCursor: [u => renderLegend(u.cursor.idx)] },
@@ -491,7 +499,11 @@
 
     try {
       const res = await fetch('data/charts.json', { cache: 'no-cache' });
-      if (res.ok) chartIds = (await res.json()).charts;
+      if (res.ok) {
+        const list = await res.json();
+        chartIds = list.charts;
+        sources = list.sources || {};
+      }
     } catch (e) { /* no charts */ }
     if (!chartIds.length) {
       document.getElementById('tiles').innerHTML = '<p class="hint">No chart data yet.</p>';
@@ -500,7 +512,8 @@
 
     // Every chart's day file for the tiles, all at once so the page lays out once.
     const results = await Promise.all(chartIds.map(id => fetchData(id, DAY)));
-    results.forEach((r, i) => { if (r.missing) missing.add(chartIds[i]); });
+    // a chart from another site that can't be fetched (site down, no CORS header) is left out
+    results.forEach((r, i) => { if (r.missing || (r.error && sources[chartIds[i]])) missing.add(chartIds[i]); });
     const view = savedView();
     c.chart = view.chart;
     renderTiles();

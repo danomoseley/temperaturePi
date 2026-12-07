@@ -77,6 +77,24 @@ class ExportAndUploadTest(unittest.TestCase):
         self.assertEqual(command[:7], ['rrdtool', 'xport', '--json', '--start', '-1d', '--end', 'now'])
         self.assertIn('XPORT:well:well', command)
 
+    def test_linked_chart_listed_with_source_not_exported(self):
+        # camp/quest draw red camp's lake chart: listed in page order with its source URL, never
+        # exported locally (even if a lake_temp.rrd is lying around), so the buoy isn't read here.
+        support.TEST_CONFIG.update(linked_charts={'lake_temp': 'https://redcamp.example.com/data',
+                                                  'bogus': 'https://x/', 'humidity': 'http://insecure/'},
+                                   lake_temp_sensors_disabled=False,
+                                   lake_temp_sensors={'t': {'name': 'Surface', 'ds_name': 't0', 'rrd_order': 1}})
+        out = json.dumps(xport_output(1000, 300, [[40.0, 65.0, 50.0]]))
+        done = mock.Mock(returncode=0, stdout=out, stderr='')
+        with mock.patch('os.path.isfile', side_effect=lambda p: p.endswith(('temp.rrd', 'lake_temp.rrd'))), \
+             mock.patch('subprocess.run', return_value=done) as run:
+            files, errors = export_data.exportData(['day'])
+        self.assertEqual(errors, [])
+        self.assertEqual(files['charts.json'], {'charts': ['temp', 'lake_temp'],
+                                                'sources': {'lake_temp': 'https://redcamp.example.com/data/'}})
+        self.assertEqual(sorted(files), ['charts.json', 'temp_day.json'])
+        self.assertTrue(all('lake_temp.rrd' not in ' '.join(c.args[0]) for c in run.call_args_list))
+
     def test_failed_xport_is_an_error_not_a_crash(self):
         failed = mock.Mock(returncode=1, stdout='', stderr="ERROR: No DS called 'x'")
         with mock.patch('os.path.isfile', side_effect=lambda p: p.endswith('temp.rrd')), \

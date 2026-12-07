@@ -90,13 +90,30 @@ def buildChartData(chart, range_name, sensors, xp, now=None):
     }
 
 
+def linkedCharts():
+    """Charts this site shows from another site's exported data instead of its own sensors:
+    config['linked_charts'] = {chart id: that site's data/ URL}, e.g. camp and quest drawing red
+    camp's lake chart, so only red camp reads the lake buoy. The page fetches them from there (that
+    site must allow it: an Access-Control-Allow-Origin header)."""
+    linked = {}
+    known = [c['id'] for c in CHARTS]
+    for chart_id, url in config.get('linked_charts', {}).items():
+        if chart_id in known and isinstance(url, str) and url.startswith('https://'):
+            linked[chart_id] = url if url.endswith('/') else url + '/'
+    return linked
+
+
 def exportData(ranges):
     """Export the given ranges for every enabled chart. Returns ({filename: dict}, errors)."""
     files = {}
     errors = []
-    charts = enabledCharts()
+    linked = linkedCharts()
+    charts = [c for c in enabledCharts() if c['id'] not in linked]
+    own = [c['id'] for c in charts]
     # Which charts this site has, in page order; site/index.html builds its cards from this.
-    files['charts.json'] = {'charts': [c['id'] for c in charts]}
+    files['charts.json'] = {'charts': [c['id'] for c in CHARTS if c['id'] in own or c['id'] in linked]}
+    if linked:
+        files['charts.json']['sources'] = linked
     for chart in charts:
         sensors = chartSensors(chart)
         rrd_path = os.path.join(DIR, 'database', chart['rrd'])

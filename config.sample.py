@@ -239,6 +239,11 @@ config = {
     # PNG graphs: True = all (default), False = none, or a list to keep, e.g. for a phone widget.
     # The page from deploy_site.py draws its charts in the browser from data/*.json instead.
     'png_graphs': ['temp_daily.png', 'temp_daily_mobile.png'],
+    # Charts this site shows from another site's data instead of reading the sensors itself, as
+    # {chart id: that site's data/ URL}. E.g. a neighbouring camp showing Red Camp's lake chart,
+    # so only one Pi reads the lake buoy (leave its lake_temp_sensors out or disabled). The other
+    # site must send an Access-Control-Allow-Origin header for its data/ files.
+    #'linked_charts': {'lake_temp': 'https://redcamp.my.domain.com/data/'},
     # The browser-chart page (site/index.html), filled in and uploaded by deploy_site.py.
     # Every key is optional; see deploy_site.py.
     'site': {
