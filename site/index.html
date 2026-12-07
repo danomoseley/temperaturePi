@@ -40,8 +40,10 @@
              font-size: 0.85em; margin-bottom: 10px; }
 
     /* Current readings, one tile per chart; a tile also picks the chart shown below */
-    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; align-items: start;
-             margin-bottom: 12px; }
+    /* Masonry: 2px rows, each tile spans as many as its height (packTiles), so a short tile tucks
+       in under another short one instead of leaving a hole beside a tall one. */
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); column-gap: 8px;
+             grid-auto-rows: 2px; align-items: start; margin-bottom: 12px; }
     /* flex column: a button would otherwise center a short tile's contents vertically */
     .tile { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; text-align: left; font: inherit; color: var(--fg); margin: 0;
             background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
@@ -101,7 +103,7 @@
       body { font-size: 18px; }
       .card h3 { font-size: 1.3em; }
       .seg button { padding: 7px 12px; }
-      .tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
+      .tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); column-gap: 6px; }
       .tile { padding: 7px 8px; }
       table.legend { font-size: 1.15em; }
       table.legend th, table.legend td { padding: 3px 0 3px 10px; }
@@ -303,6 +305,17 @@
     const stale = document.getElementById('stale');
     stale.hidden = !newest || Date.now() / 1000 - newest < STALE_SECONDS;
     stale.textContent = `No new data since ${fmtWhen(newest)}. The camp may be offline.`;
+    packTiles();
+  }
+
+  // Each tile spans enough 2px grid rows for its height plus the gap below it (see .tiles).
+  function packTiles() {
+    const root = document.getElementById('tiles');
+    const gap = parseFloat(getComputedStyle(root).columnGap) || 8;
+    for (const tile of root.querySelectorAll('.tile')) {
+      tile.style.gridRowEnd = 'auto';
+      tile.style.gridRowEnd = `span ${Math.ceil((tile.offsetHeight + gap) / 2)}`;
+    }
   }
 
   function refreshTiles(force) {
@@ -566,6 +579,7 @@
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
+        packTiles();
         if (!c.plot) return;
         c.plot.setSize({ width: c.el.querySelector('.plot').clientWidth, height: plotHeight() });
         c.nowWidth = undefined;   // the legend's room changed
