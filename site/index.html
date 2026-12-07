@@ -40,7 +40,7 @@
              font-size: 0.85em; margin-bottom: 10px; }
 
     /* Current readings, one tile per chart; a tile also picks the chart shown below */
-    .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 8px;
+    .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 8px; align-items: start;
              margin-bottom: 12px; }
     /* flex column: a button would otherwise center a short tile's contents vertically */
     .tile { display: flex; flex-direction: column; justify-content: flex-start; width: 100%; text-align: left; font: inherit; color: var(--fg); margin: 0;
@@ -101,7 +101,7 @@
       body { font-size: 18px; }
       .card h3 { font-size: 1.3em; }
       .seg button { padding: 7px 12px; }
-      .tiles { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+      .tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
       .tile { padding: 7px 8px; }
       table.legend { font-size: 1.15em; }
       table.legend th, table.legend td { padding: 3px 0 3px 10px; }
@@ -443,7 +443,12 @@
   // the same for every label on the axis.
   function tickDecimals(vals) {
     const step = vals.length > 1 ? Math.abs(vals[1] - vals[0]) : 1;
-    return step > 0 ? Math.min(3, Math.max(0, Math.ceil(-Math.log10(step) - 1e-9))) : 0;
+    // the decimals the step itself has (2.5 -> 1: 52.5, 55.0, 57.5; 0.25 -> 2; 5 -> 0)
+    for (let d = 0; d < 3; d++) {
+      const scaled = step * Math.pow(10, d);
+      if (Math.abs(scaled - Math.round(scaled)) < 1e-6 * Math.max(1, scaled)) return d;
+    }
+    return 3;
   }
   function axisPx() { return Math.round(parseFloat(getComputedStyle(document.body).fontSize) * 0.9); }
   function axisFont() {
