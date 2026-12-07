@@ -81,12 +81,15 @@
                         background: none; border: 1px solid var(--border); border-radius: 6px; padding: 6px 14px;
                         cursor: pointer; }
 
-    table.legend { width: 100%; border-collapse: collapse; font-size: 1em; margin-top: 6px;
+    /* as wide as its contents (names never squeezed by spare width going to the number columns),
+       centred in the card; on a phone that's the full width anyway */
+    table.legend { width: auto; max-width: 100%; border-collapse: collapse; font-size: 1em; margin: 6px auto 0;
                    font-variant-numeric: tabular-nums; }
     table.legend th { color: var(--muted); font-weight: 500; text-align: right; padding: 3px 4px; white-space: nowrap; }
     table.legend th:first-child { text-align: left; }
     table.legend td { text-align: right; padding: 3px 4px; white-space: nowrap; }
     table.legend td.name { text-align: left; cursor: pointer; user-select: none; white-space: normal; }
+    @media (min-width: 521px) { table.legend th, table.legend td { padding: 3px 10px; } }
     /* swatch stays beside the name when a long name wraps */
     table.legend td.name > div { display: flex; align-items: center; }
     table.legend td.name .swatch { flex: none; }
@@ -112,8 +115,12 @@
       table.legend th, table.legend td { padding: 3px 0 3px 10px; }
       table.legend td.name { padding-left: 0; }
       table.legend .u { display: none; }
+      /* phones: each name on one line ("…" if it still doesn't fit), taking the width the numbers leave */
+      table.legend { width: 100%; }
+      table.legend td.name { width: 100%; max-width: 0; }
+      table.legend td.name > div > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      table.legend .swatch { flex: none; }
     }
-    /* narrow phones: three-digit readings (the woodstove) would push the Avg column off screen */
     @media (max-width: 420px) {
       table.legend { font-size: 1em; }
       table.legend th, table.legend td { padding-left: 8px; }
@@ -428,7 +435,9 @@
     const hours = [...Array(24).keys()];
     th.style.minWidth = widthFor(['Now', 'Last', ...hours.map(h => timeFmt.format(at(month, h))),
                                   ...hours.map(h => dateTimeFmt.format(at(month, h)))]);
-    c.timeInHeader = table.scrollWidth <= table.parentElement.clientWidth;
+    // ...and only if every name still fits on its line (on phones the names shrink to make room)
+    const namesFit = [...table.querySelectorAll('td.name span:last-child')].every(n => n.scrollWidth <= n.clientWidth + 1);
+    c.timeInHeader = table.scrollWidth <= table.parentElement.clientWidth && namesFit;
     if (!c.timeInHeader) th.style.minWidth = widthFor(['Now', 'Last', 'Then']);
     c.nowWidth = th.style.minWidth;
     label.textContent = c.idleHead;
