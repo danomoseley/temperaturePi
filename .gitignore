@@ -4,3 +4,4 @@
 config.py
 latest_graphs/
 database/
+deploy.hosts
