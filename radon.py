@@ -33,7 +33,7 @@ import struct
 from subprocess import getstatusoutput
 import sys
 import time
-from utils import sendAlertEmail, getExceptionInfo
+from utils import sendAlert, alertsConfigured, getExceptionInfo
 
 from config import config
 import temperature
@@ -178,8 +178,8 @@ def process():
         errors.append(getExceptionInfo(e))
 
     if len(errors):
-        if 'gmail' in config:
-            sendAlertEmail(errors)
+        if alertsConfigured():
+            sendAlert(errors)
         print('\n'.join(errors))
 
 

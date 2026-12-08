@@ -62,10 +62,10 @@ class BuoyAcrossProcessesTest(unittest.TestCase):
 
     def test_check_buoy_brings_it_back(self):
         lake_temp.setBuoyOffline(True)
-        with mock.patch.object(lake_temp.utils, 'sendAlertEmail') as email:
+        with mock.patch.object(lake_temp.utils, 'sendAlert') as email:
             lake_temp.checkBuoy()
         self.assertFalse(utils.getState('lake_temp_buoy_offline'))
-        email.assert_called_once_with(['Buoy is back! Set to online'])
+        email.assert_called_once_with(['Buoy is back! Set to online'], priority='default')
 
 
 class NothingWritesConfigTest(unittest.TestCase):

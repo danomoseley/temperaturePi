@@ -89,7 +89,7 @@ class MigrationsTest(unittest.TestCase):
     def test_failed_migration_on_open_alerts_and_keeps_recording(self):
         self.base_db().close()
         write(self.dir, '003_broken.sql', 'INSERT INTO nope VALUES (1);')
-        with mock.patch.object(utils, 'sendAlertEmail', return_value=True) as email:
+        with mock.patch.object(utils, 'sendAlert', return_value=True) as email:
             utils.dbConnection()
         self.assertIn('Database migration failed', email.call_args[0][0][0])
         self.assertEqual(self.version(utils.dbConnection()), 2)

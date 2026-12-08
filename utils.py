@@ -12,14 +12,59 @@ from datetime import datetime
 import sys, os, traceback
 from subprocess import getstatusoutput
 
-def sendAlertEmail(errors):
+NTFY_PRIORITIES = {'min': 1, 'low': 2, 'default': 3, 'high': 4, 'urgent': 5}
+
+def alertsConfigured():
+    """True if config.py has somewhere to send alerts (ntfy and/or gmail)."""
+    return 'ntfy' in config or 'gmail' in config
+
+def siteUrl():
+    """The site's page, linked from alerts: config['site']['url'], else the old gmail site_url."""
+    return config.get('site', {}).get('url') or config.get('gmail', {}).get('site_url')
+
+def sendAlert(lines, priority='high'):
+    """Send an alert to every channel config.py has: ntfy (config['ntfy']) and/or email
+    (config['gmail']). The first line is the title. priority (ntfy only): 'high' for problems,
+    'default' for good news (the lake is calm, a recovery). Returns True if any channel took it;
+    False also when none is configured."""
+    sent = False
+    if 'ntfy' in config:
+        sent = _sendNtfy(lines, priority) or sent
+    if 'gmail' in config:
+        sent = _sendEmail(lines) or sent
+    return sent
+
+def _sendNtfy(lines, priority):
+    """config['ntfy'] = {'url': 'https://ntfy.sh/<topic>', 'token': optional access token}."""
+    import urllib.request
+    url = config['ntfy']['url'].rstrip('/')
+    server, topic = url.rsplit('/', 1)
+    site = config.get('site_display_name', 'temperaturePi')
+    body = {'topic': topic, 'title': '%s: %s' % (site, lines[0]),
+            'message': '\n'.join(lines[1:]) or lines[0],
+            'priority': NTFY_PRIORITIES.get(priority, 4), 'tags': ['thermometer']}
+    if siteUrl():
+        body['click'] = siteUrl()
+    headers = {'Content-Type': 'application/json'}
+    if config['ntfy'].get('token'):
+        headers['Authorization'] = 'Bearer ' + config['ntfy']['token']
+    try:
+        # JSON publishing (POST to the server root) keeps non-ASCII text intact; headers can't.
+        request = urllib.request.Request(server, data=json.dumps(body).encode(), headers=headers)
+        urllib.request.urlopen(request, timeout=30).close()
+        return True
+    except Exception as e:
+        print('ntfy error: %s: %s' % (type(e).__name__, e))
+        return False
+
+def _sendEmail(errors):
     """Email the list of lines; the first line is the subject. Returns True if it was sent."""
     username = config['gmail']['username']
     password = config['gmail']['password']
 
     d = datetime.now().strftime("%m/%d/%Y, %H:%M:%S.%f")
 
-    msg = "Subject: [ALERT] %s\n\n%s\n\n%s\n\n%s" % (errors[0], "\n".join(errors), config['gmail']['site_url'], d)
+    msg = "Subject: [ALERT] %s\n\n%s\n\n%s\n\n%s" % (errors[0], "\n".join(errors), config['gmail'].get('site_url', ''), d)
     fromaddr = config['gmail']['from_address']
     toaddrs = config['gmail']['to_addresses']
 
@@ -104,7 +149,7 @@ def processAlerts(alerts, partial=False):
         others = [alerts[k] for k in alerts if k not in to_send]
         if others:
             lines += ['', 'Still active:'] + others
-        if sendAlertEmail(lines):
+        if sendAlert(lines):
             for k in to_send:
                 state[k] = {'sent': now, 'message': alerts[k]}
 
@@ -112,7 +157,7 @@ def processAlerts(alerts, partial=False):
         lines = ['Recovered: %s' % state[k]['message'] for k in cleared]
         if alerts:
             lines += ['', 'Still active:'] + list(alerts.values())
-        if sendAlertEmail(lines):
+        if sendAlert(lines, priority='default' if not alerts else 'high'):
             for k in cleared:
                 del state[k]
 
@@ -205,7 +250,7 @@ class dbConnection(object):
                     # Keep recording readings with the old schema; email so someone fixes the migration.
                     message = 'Database migration failed: %s' % e
                     print(message + '\n' + traceback.format_exc(), flush=True)
-                    sendAlertEmail([message, 'Readings are still recorded; the migration is retried when '
+                    sendAlert([message, 'Readings are still recorded; the migration is retried when '
                                     'the service restarts.'])
 
         return cls.conn

@@ -102,11 +102,40 @@ class CheckConfigTest(unittest.TestCase):
         self.assertIn("remote has no 'path' (backups would fail)", errors)
 
 
+class NtfyConfigTest(unittest.TestCase):
+    def setUp(self):
+        support.reset_config()
+
+    def problems(self, **settings):
+        import check_config
+        c = dict(support.TEST_CONFIG, **settings)
+        with tempfile.TemporaryDirectory() as db:
+            return check_config.check(c, database_dir=db)
+
+    def test_good_url(self):
+        errors, warnings = self.problems(ntfy={'url': 'https://ntfy.sh/camp-alerts', 'token': 'tk'})
+        self.assertFalse([e for e in errors if 'ntfy' in e])
+        self.assertFalse([w for w in warnings if 'ntfy' in w])
+
+    def test_bad_urls(self):
+        for bad in ({'url': 'https://ntfy.sh/'}, {'url': 'ntfy.sh/topic'}, {}, 'https://ntfy.sh/t'):
+            errors = self.problems(ntfy=bad)[0]
+            self.assertIn("ntfy needs a 'url' like 'https://ntfy.sh/<topic>' (alerts would fail)", errors, bad)
+
+    def test_no_channel_warns(self):
+        c = dict(support.TEST_CONFIG)
+        c.pop('gmail', None)
+        import check_config
+        with tempfile.TemporaryDirectory() as db:
+            warnings = check_config.check(c, database_dir=db)[1]
+        self.assertIn("no ntfy or gmail settings: alerts are only written to the journal", warnings)
+
+
 class DaemonStartCheckTest(unittest.TestCase):
     def test_errors_logged_and_emailed_once(self):
         import temperaturepi_daemon as d
         with mock.patch('check_config.check', return_value=(['s3_bucket is missing'], ['w'])), \
-             mock.patch.object(d, 'log') as log, mock.patch('utils.sendAlertEmail') as send:
+             mock.patch.object(d, 'log') as log, mock.patch('utils.sendAlert') as send:
             support.reset_config(site_display_name='Camp')
             support.TEST_CONFIG['gmail'] = {'username': 'u'}
             d.checkConfig()

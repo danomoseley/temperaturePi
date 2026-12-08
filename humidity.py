@@ -5,7 +5,7 @@ import statistics
 import time
 from config import config
 from subprocess import getstatusoutput
-from utils import sendAlertEmail, getExceptionInfo
+from utils import sendAlert, alertsConfigured, getExceptionInfo
 
 DIR = os.path.dirname(os.path.realpath(__file__))
 
@@ -65,8 +65,8 @@ def process():
         errors.append(getExceptionInfo(e))
 
     if len(errors):
-        if 'gmail' in config:
-            sendAlertEmail(errors)
+        if alertsConfigured():
+            sendAlert(errors)
         print('\n'.join(errors))
 
     return data

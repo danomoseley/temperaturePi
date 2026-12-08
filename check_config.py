@@ -13,6 +13,7 @@ and so on); an optional library is required when the setting that uses it is the
 """
 import importlib.util
 import os
+import re
 import sys
 
 DIR = os.path.dirname(os.path.realpath(__file__))
@@ -21,7 +22,7 @@ SENSOR_SECTIONS = ['temp_sensors', 'humidity_sensors', 'pressure_sensors', 'rado
                    'lake_temp_sensors', 'wind_speed_sensors']
 KNOWN_TOP = set(SENSOR_SECTIONS) | {
     'site_display_name', 'alert_repeat_hours', 'alert_hysteresis', 'radon_sensors_disabled',
-    'lake_temp_sensors_disabled', 'gmail', 's3', 's3_bucket', 's3_prefix', 'high_resolution', 'mqtt',
+    'lake_temp_sensors_disabled', 'gmail', 'ntfy', 's3', 's3_bucket', 's3_prefix', 'high_resolution', 'mqtt',
     'remote', 'backup', 'png_graphs', 'linked_charts', 'site', 'daily_basement_heat_cost',
     # runtime flags: kept in database/state.json since Dec 2026; a value here is the starting value
     'lake_calm_in_alarm', 'lake_glass_in_alarm', 'lake_temp_buoy_offline', 'thermostat_away', 'thermostat_out',
@@ -134,8 +135,13 @@ def check(config, database_dir=None):
         for field in ('username', 'password', 'from_address', 'to_addresses', 'site_url'):
             if field not in gmail:
                 errors.append("gmail has no '%s' (alert emails would fail)" % field)
-    else:
-        warnings.append("no gmail settings: alerts are only written to the journal")
+    ntfy = config.get('ntfy')
+    if ntfy is not None:
+        url = ntfy.get('url') if isinstance(ntfy, dict) else None
+        if not (isinstance(url, str) and re.match(r'^https?://[^/]+/[^/]+/?$', url)):
+            errors.append("ntfy needs a 'url' like 'https://ntfy.sh/<topic>' (alerts would fail)")
+    if gmail is None and ntfy is None:
+        warnings.append("no ntfy or gmail settings: alerts are only written to the journal")
     for key in ('alert_repeat_hours', 'alert_hysteresis'):
         if key in config and not isinstance(config[key], (int, float)):
             errors.append("%s should be a number" % key)

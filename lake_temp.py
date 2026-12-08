@@ -111,7 +111,7 @@ def checkBuoy():
                 readings = getReadings()
                 if readings:
                     setBuoyOffline(False)
-                    utils.sendAlertEmail(["Buoy is back! Set to online"])
+                    utils.sendAlert(["Buoy is back! Set to online"], priority='default')
             except BuoyOfflineError:
                 pass
 
@@ -139,8 +139,8 @@ def process():
         except BuoyOfflineError as e:
             errors.append(str(e))
         if len(errors):
-            if 'gmail' in config:
-                utils.sendAlertEmail(errors)
+            if utils.alertsConfigured():
+                utils.sendAlert(errors)
             print('\n'.join(errors))
     return readings
 
@@ -173,21 +173,21 @@ def checkCalmness():
             wind_threshold_glass = 0.5
             if wind_speed < wind_threshold_glass:
                 if not glass_in_alarm:
-                    utils.sendAlertEmail(["The lake is GLASS!", f"{wind_speed:.1f} m/s average over the past hour"])
+                    utils.sendAlert(["The lake is GLASS!", f"{wind_speed:.1f} m/s average over the past hour"], priority='default')
                     setGlassAlarmState(True)
             elif wind_speed < wind_threshold:
                 if glass_in_alarm and not calm_in_alarm:
-                    utils.sendAlertEmail(["The lake isn't that glassy anymore, but still very calm!", f"{wind_speed:.1f} m/s average over the past hour"])
+                    utils.sendAlert(["The lake isn't that glassy anymore, but still very calm!", f"{wind_speed:.1f} m/s average over the past hour"], priority='default')
                     setGlassAlarmState(False)
                 elif not calm_in_alarm:
-                    utils.sendAlertEmail(["The lake is very calm!", f"{wind_speed:.1f} m/s average over the past hour"])
+                    utils.sendAlert(["The lake is very calm!", f"{wind_speed:.1f} m/s average over the past hour"], priority='default')
                     setCalmAlarmState(True)
             elif calm_in_alarm or glass_in_alarm:
-                utils.sendAlertEmail(["The lake isn't that calm anymore.", f"{wind_speed:.1f} m/s average over the past hour"])
+                utils.sendAlert(["The lake isn't that calm anymore.", f"{wind_speed:.1f} m/s average over the past hour"], priority='low')
                 setCalmAlarmState(False)
                 setGlassAlarmState(False)
         else:
-            utils.sendAlertEmail(["checkCalmness error!", f"{status} {output}"])
+            utils.sendAlert(["checkCalmness error!", f"{status} {output}"])
 
 if __name__ == "__main__":
     process()

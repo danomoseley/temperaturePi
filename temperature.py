@@ -12,7 +12,7 @@ import threading
 import time
 from config import config
 from subprocess import getstatusoutput
-from utils import processAlerts, getActiveAlertKeys, getExceptionInfo
+from utils import processAlerts, alertsConfigured, getActiveAlertKeys, getExceptionInfo
 from utils import dbConnection, dbWrite, migrate
 from thermostat import runThermostat
 
@@ -320,7 +320,7 @@ def process():
 
     for message in alerts.values():
         print(message)
-    if 'gmail' in config:
+    if alertsConfigured():
         processAlerts(alerts, partial=partial)
 
     #getDailySensorReadingMetrics()

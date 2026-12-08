@@ -206,6 +206,13 @@ config = {
             'rrd_order': 2
         }
     },
+    # Alerts (low temperatures, failing backups, the lake is calm...) go to every channel set here:
+    # ntfy, email, or both. Without either they're only written to the journal.
+    # ntfy: a push notification to the ntfy app; url = server + topic (keep the topic secret, anyone
+    # who knows it can read and send). 'token' is only for a server that needs an access token.
+    'ntfy': {
+        'url': 'https://ntfy.sh/my-secret-topic',
+    },
     'gmail': {
         'username': 'email@gmail.com',
         'password': 'password',

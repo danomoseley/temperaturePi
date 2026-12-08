@@ -286,13 +286,13 @@ class BackupJobTest(unittest.TestCase):
 
     def test_alerts_after_repeated_failures_then_recovers(self):
         with mock.patch.object(backup_db, 'backup', side_effect=backup_db.BackupError('no route')), \
-             mock.patch.object(utils, 'sendAlertEmail', return_value=True) as email:
+             mock.patch.object(utils, 'sendAlert', return_value=True) as email:
             for _ in range(4):
                 self.assertFalse(self.job.run(datetime(2026, 12, 2, 10, 17)))
         self.assertEqual(email.call_count, 1)                 # once, on the 3rd failure
         self.assertIn('failing (3 times in a row)', email.call_args[0][0][0])
         with mock.patch.object(backup_db, 'backup', return_value='sent 1 readings'), \
-             mock.patch.object(utils, 'sendAlertEmail', return_value=True) as email:
+             mock.patch.object(utils, 'sendAlert', return_value=True) as email:
             self.assertTrue(self.job.run(datetime(2026, 12, 2, 14, 17)))
             self.job.run(datetime(2026, 12, 2, 15, 17))
         self.assertEqual(email.call_count, 1)

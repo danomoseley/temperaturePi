@@ -362,11 +362,11 @@ class BackupJob:
             self.failures += 1
             self.log('backup failed:\n' + traceback.format_exc())
             if self.failures >= s['alert_after_failures'] and not self.alerted:
-                self.alerted = utils.sendAlertEmail(['Backup to %s failing (%d times in a row)'
+                self.alerted = utils.sendAlert(['Backup to %s failing (%d times in a row)'
                                                      % (self.remote.target, self.failures), str(e)])
             return False
         self.log('backup: ' + summary)
-        if self.alerted and utils.sendAlertEmail(['Recovered: backup to %s works again' % self.remote.target]):
+        if self.alerted and utils.sendAlert(['Recovered: backup to %s works again' % self.remote.target], priority='default'):
             self.alerted = False
         self.failures = 0
         return True

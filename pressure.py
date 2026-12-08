@@ -4,7 +4,7 @@ import re
 import time
 from config import config
 from subprocess import getstatusoutput
-from utils import sendAlertEmail, getExceptionInfo
+from utils import sendAlert, alertsConfigured, getExceptionInfo
 try:   # only a site with a BMP280 pressure sensor needs these (requirements-optional.txt)
     import board
     import busio
@@ -55,8 +55,8 @@ def process():
         errors.append(getExceptionInfo(e))
 
     if len(errors):
-        if 'gmail' in config:
-            sendAlertEmail(errors)
+        if alertsConfigured():
+            sendAlert(errors)
         print('\n'.join(errors))
 
     return data

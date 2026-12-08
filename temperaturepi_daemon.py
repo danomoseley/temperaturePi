@@ -138,17 +138,17 @@ def backupLoop(job, stop):
 
 
 def checkConfig():
-    """Log config.py problems at start, and email the errors once (check_config.py)."""
+    """Log config.py problems at start, and send the errors once as an alert (check_config.py)."""
     import check_config
+    import utils
     errors, warnings = check_config.check(config)
     if errors or warnings:
         log(check_config.report(errors, warnings))
-    if errors and 'gmail' in config:
+    if errors and utils.alertsConfigured():
         try:
-            import utils
-            utils.sendAlertEmail(['config.py problems on %s' % config.get('site_display_name', 'temperaturePi')] + errors)
+            utils.sendAlert(['config.py problems on %s' % config.get('site_display_name', 'temperaturePi')] + errors)
         except Exception:
-            log('could not email the config problems:\n' + traceback.format_exc())
+            log('could not send the config problems:\n' + traceback.format_exc())
 
 
 def main():
