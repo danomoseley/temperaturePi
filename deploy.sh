@@ -82,23 +82,24 @@ if echo "$changed" | grep -q '^site/\|^deploy_site.py$'; then
 fi
 if echo "$changed" | grep -v -q '^site/\|\.md$\|^tests/\|^deploy\.sh$'; then
   echo "-- restart"
-  since=$(date +%s)
-  sudo -n systemctl restart temperaturePi
+  sudo -n systemctl restart temperaturePi   # waits for a run or backup in progress to stop
   sleep 15
-  systemctl is-active --quiet temperaturePi || { journalctl -u temperaturePi --since "@$since" --no-pager | tail -30; echo "SERVICE NOT RUNNING"; exit 1; }
+  # only the new process's lines: the old one logs while it stops (an interrupted backup fails)
+  log() { journalctl _SYSTEMD_INVOCATION_ID="$(systemctl show -p InvocationID --value temperaturePi)" --no-pager -o cat; }
+  systemctl is-active --quiet temperaturePi || { journalctl -u temperaturePi -n 30 --no-pager; echo "SERVICE NOT RUNNING"; exit 1; }
   if [ "$wait" = 1 ]; then
     # the 5-minute run logs this line when it's finished (never query the live database to check)
     echo -n "waiting for the next 5-minute run"
     done_run=
     for _ in $(seq 90); do
-      if journalctl -u temperaturePi --since "@$since" --no-pager -o cat | grep -q '^Total processing took'; then done_run=1; break; fi
+      if log | grep -q '^Total processing took'; then done_run=1; break; fi
       echo -n .; sleep 5
     done
     echo
   fi
-  journalctl -u temperaturePi --since "@$since" --no-pager -o cat | tail -20
+  log | tail -20
   if [ "$wait" = 1 ] && [ -z "$done_run" ]; then echo "NO COMPLETED RUN within 450 s of the restart"; exit 1; fi
-  if journalctl -u temperaturePi --since "@$since" --no-pager -o cat | grep -q 'Traceback\|config error'; then
+  if log | grep -q 'Traceback\|config error\|migration failed'; then
     echo "ERRORS since the restart (above)"; exit 1
   fi
 fi
