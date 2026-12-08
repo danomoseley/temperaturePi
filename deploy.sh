@@ -1,6 +1,7 @@
 #!/bin/bash
 # Deploy what's on GitHub's master to each site's Pi, one at a time, stopping at the first problem.
-# It doesn't push: push first (it says so if this checkout has commits GitHub doesn't).
+# It doesn't push: push first (hooks/pre-push runs the tests); it says so if this checkout has
+# commits GitHub doesn't.
 #
 #   ./deploy.sh                    every site in deploy.hosts, in order
 #   ./deploy.sh camp quest         only these sites

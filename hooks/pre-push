@@ -1,0 +1,27 @@
+#!/bin/bash
+# Runs the tests on each commit being pushed (in a temporary checkout of it, so uncommitted
+# changes don't count) and stops the push if they fail. Turn it on once per clone:
+#
+#   git config core.hooksPath hooks
+#
+# Skip it for one push with: git push --no-verify
+set -u
+zero=0000000000000000000000000000000000000000
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue          # deleting a branch
+  dir=$(mktemp -d)
+  git worktree add -q --detach "$dir/wt" "$local_sha" || { status=1; break; }
+  echo "pre-push: testing ${local_sha:0:7} ($local_ref)"
+  if out=$(cd "$dir/wt" && python3 -m unittest discover -s tests -t . 2>&1); then
+    echo "$out" | grep -E '^Ran '
+  else
+    echo "$out" | sed -n "/^=\{20,\}/,\$p" | tail -60
+    echo "pre-push: tests failed, not pushing (git push --no-verify to push anyway)"
+    status=1
+  fi
+  git worktree remove --force "$dir/wt"
+  rmdir "$dir"
+  [ $status = 0 ] || break
+done
+exit $status
