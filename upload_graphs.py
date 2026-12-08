@@ -49,6 +49,8 @@ def uploadPngGraphs(s3, DIR, s3_bucket, start_time, process_radon_sensors, creat
 
     tic = time.perf_counter()
     for file in os.listdir(directory):
+        if only is not None and file not in only:
+            continue    # left over from when more PNGs were drawn; uploading it would show a frozen chart
         upload_expires = expires_1_hour if 'radon' in file else expires
         s3.upload_file(os.path.join(directory, file), s3_bucket, f"{export_data.s3Prefix()}latest_graphs/{file}",
                                          ExtraArgs={'Expires': upload_expires, 'ContentType': 'image/png'})

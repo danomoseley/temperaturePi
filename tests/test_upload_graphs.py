@@ -162,6 +162,23 @@ class DataAndPngTest(unittest.TestCase):
         self.assertIs(self.stubs['export_data'].uploadData.call_args[0][1], client)
         self.assertEqual(client.upload_file.call_args[0][1:], ('bucket', 'latest_graphs/temp_daily_mobile.png'))
 
+    def test_png_graphs_list_limits_uploads(self):
+        # PNGs left in latest_graphs/ from when more were drawn aren't uploaded
+        support.TEST_CONFIG['png_graphs'] = ['temp_daily_mobile.png']
+        self.stubs['graphs'].createGraphs.side_effect = None
+        with mock.patch('os.listdir', return_value=['temp_weekly.png', 'temp_daily_mobile.png']):
+            self.run_at(14, 20)
+        uploaded = [c[0][2] for c in self.stubs['boto3'].client.return_value.upload_file.call_args_list]
+        self.assertEqual(uploaded, ['latest_graphs/temp_daily_mobile.png'])
+
+    def test_png_graphs_true_uploads_everything(self):
+        support.TEST_CONFIG['png_graphs'] = True
+        self.stubs['graphs'].createGraphs.side_effect = None
+        with mock.patch('os.listdir', return_value=['temp_weekly.png', 'temp_daily_mobile.png']):
+            self.run_at(14, 20)
+        uploaded = [c[0][2] for c in self.stubs['boto3'].client.return_value.upload_file.call_args_list]
+        self.assertEqual(sorted(uploaded), ['latest_graphs/temp_daily_mobile.png', 'latest_graphs/temp_weekly.png'])
+
     def test_png_graphs_false_draws_nothing(self):
         support.TEST_CONFIG['png_graphs'] = False
         self.run_at(14, 0)
