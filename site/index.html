@@ -341,7 +341,10 @@
       fetchData(id, DAY).then(r => {
         if (r.missing) missing.add(id);
         renderTiles();
-        if (c.chart === id && c.range === DAY && r.data) show();
+        if (c.chart === id && r.data) {
+          if (c.range === DAY) show();
+          else if (c.data) renderLegend();   // the table's Now column comes from the day file
+        }
       });
     }
   }
@@ -446,13 +449,28 @@
     label.textContent = c.idleHead;
   }
 
+  // The day file's latest reading for each series of d (a week/month/year file of the same chart), or
+  // null when it's the day range, the day file isn't loaded, or it has nothing recent.
+  function liveValues(d) {
+    if (c.range === DAY) return null;
+    const e = cache[key(c.chart, DAY)];
+    const ts = e && latestReading(e.data);
+    if (!ts || Date.now() / 1000 - ts > RECENT_SECONDS) return null;
+    const byName = new Map(e.data.series.map(s => [s.name, stats(s.values).last]));
+    return { ts, values: d.series.map(s => byName.has(s.name) ? byName.get(s.name) : null) };
+  }
+
   function renderLegend(idx) {
     const d = c.data;
     const table = c.el.querySelector('table.legend');
     const hovering = idx != null;
     const when = hovering ? fmtWhen(d.start + idx * d.step) : null;
-    // "Now" for current readings; "Last" when the latest is old (a range that ends before the buoy came out)
-    const latest = latestReading(d);
+    // "Now" for current readings; "Last" when the latest is old (a range that ends before the buoy came out).
+    // Week/month/year points are averages over hours or days and the files are written less often, so
+    // their last point isn't the current reading: when the day file has a recent one, show that
+    // instead, so the table matches the tiles.
+    const live = liveValues(d);
+    const latest = live ? live.ts : latestReading(d);
     c.idleHead = latest && Date.now() / 1000 - latest <= RECENT_SECONDS ? 'Now' : 'Last';
     const nowHead = !hovering ? c.idleHead : c.timeInHeader === false ? 'Then' : when;
     if (c.timeInHeader === false) c.el.querySelector('.sub').textContent = hovering ? 'Then: ' + when : c.subText;
@@ -460,7 +478,7 @@
                '<th>Min</th><th>Max</th><th class="avg">Avg</th></tr>';
     d.series.forEach((s, i) => {
       const st = c.stats[i];
-      const cur = hovering ? s.values[idx] : st.last;
+      const cur = hovering ? s.values[idx] : live ? live.values[i] : st.last;
       html += `<tr class="${c.hidden.has(i) ? 'off' : ''}" data-i="${i}">` +
         `<td class="name"><div><span class="swatch" style="background:${s.color || '#888'}"></span><span>${s.name}</span></div></td>` +
         `<td>${fmtVal(cur, d)}</td><td>${fmtVal(st.min, d)}</td><td>${fmtVal(st.max, d)}</td>` +
