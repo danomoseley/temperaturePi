@@ -3,7 +3,7 @@
 Every change to the schema of `database/sensor_values.db` goes here as a numbered SQL file, so it
 reaches every site's database (and its backup copy) when that site pulls the code:
 
-    migrations/001_add_timestamp_index.sql
+    migrations/001_drop_redundant_id_indexes.sql
     migrations/002_add_sensor_units.sql
 
 - The daemon applies new migrations when it opens the database (on start: restart it after

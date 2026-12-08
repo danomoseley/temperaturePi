@@ -1,4 +1,6 @@
 config = {
+    # Shown in the page title and alerts; also names the MQTT topics (temperaturePi/red_camp/...).
+    'site_display_name': 'Red Camp',
     'temp_sensors': {
         '28-00043c93b0ff': {
             'name': 'Living Room',
@@ -217,6 +219,9 @@ config = {
     # temperaturePi/<site>/sensors_high_resolution when they change (and every heartbeat_seconds).
     # Probes here don't need to be in temp_sensors. A failed read leaves the key out, or sends null
     # with null_on_error.
+    # MQTT broker for live readings (e.g. Home Assistant); needs paho-mqtt (requirements-optional.txt).
+    # Leave it out if nothing listens.
+    'mqtt': {'host': '192.168.1.3'},
     'high_resolution': {
         'interval_seconds': 10,
         'heartbeat_seconds': 300,

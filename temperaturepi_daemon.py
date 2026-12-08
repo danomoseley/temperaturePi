@@ -137,7 +137,22 @@ def backupLoop(job, stop):
         job.run(datetime.now())
 
 
+def checkConfig():
+    """Log config.py problems at start, and email the errors once (check_config.py)."""
+    import check_config
+    errors, warnings = check_config.check(config)
+    if errors or warnings:
+        log(check_config.report(errors, warnings))
+    if errors and 'gmail' in config:
+        try:
+            import utils
+            utils.sendAlertEmail(['config.py problems on %s' % config.get('site_display_name', 'temperaturePi')] + errors)
+        except Exception:
+            log('could not email the config problems:\n' + traceback.format_exc())
+
+
 def main():
+    checkConfig()
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
