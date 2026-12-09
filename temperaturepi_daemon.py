@@ -31,8 +31,13 @@ import backup_db
 import lake_temp
 import temperature
 import upload_graphs
+import utils
 
 SLOW_PERIOD = 300   # seconds; runs land on :00, :05, ... like the old cron job
+# A restart just before a 5-minute mark (red camp's daemon takes ~25 s to start) used to skip that
+# run, and the RRDs then wrote a scaled-down point and a blank. Starting up to this long after a mark
+# whose run hasn't happened, the daemon runs it straight away.
+CATCH_UP_SECONDS = 150
 
 
 def log(message):
@@ -42,6 +47,20 @@ def log(message):
 def nextBoundary(now, period=SLOW_PERIOD):
     """The next multiple of period (epoch seconds) after now."""
     return (int(now) // period + 1) * period
+
+
+def currentSlot(now, period=SLOW_PERIOD):
+    """The 5-minute mark (epoch seconds) now falls in."""
+    return int(now) // period * period
+
+
+def missedSlot(now, last_run_slot):
+    """The slot to run right away at startup, or None: the current one, if it began less than
+    CATCH_UP_SECONDS ago and no run has been recorded for it (e.g. by the process just stopped)."""
+    slot = currentSlot(now)
+    if now - slot < CATCH_UP_SECONDS and last_run_slot != slot:
+        return slot
+    return None
 
 
 class HighResolution:
@@ -120,9 +139,23 @@ def fastLoop(high_res, stop):
         stop.wait(max(0.5, high_res.interval - (time.monotonic() - started)))
 
 
+def runSlot(s3, publish, slot):
+    """Record the slot as run (so a restart doesn't run it again), then run it."""
+    try:
+        utils.setState('last_slow_run_slot', slot)
+    except OSError as e:
+        log('could not record the run: %s' % e)
+    runSlowJob(s3, publish, now=datetime.fromtimestamp(slot + 1))
+
+
 def slowLoop(s3, publish, stop):
+    slot = missedSlot(time.time(), utils.getState('last_slow_run_slot', None))
+    if slot is not None:
+        log('running the %s run now (started just after it was due)'
+            % datetime.fromtimestamp(slot).strftime('%H:%M'))
+        runSlot(s3, publish, slot)
     while not stop.wait(max(0, nextBoundary(time.time()) - time.time() + 1)):
-        runSlowJob(s3, publish)
+        runSlot(s3, publish, currentSlot(time.time()))
 
 
 def secondsUntilMinute(now, minute):

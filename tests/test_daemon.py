@@ -124,6 +124,36 @@ class ScheduleAndIsolationTest(unittest.TestCase):
         self.assertEqual(daemon.nextBoundary(1199.9), 1200)
         self.assertEqual(daemon.nextBoundary(1200), 1500)   # a run just started: the next one
 
+    def test_missed_slot_only_just_after_a_mark_that_did_not_run(self):
+        self.assertEqual(daemon.missedSlot(1221, None), 1200)       # restarted 21 s late
+        self.assertEqual(daemon.missedSlot(1221, 900), 1200)        # last run was an earlier slot
+        self.assertIsNone(daemon.missedSlot(1221, 1200))            # the stopped process ran it
+        self.assertIsNone(daemon.missedSlot(1200 + daemon.CATCH_UP_SECONDS, None))   # too late: wait
+        self.assertIsNone(daemon.missedSlot(1499, None))
+
+    def test_startup_catches_up_then_records_each_run(self):
+        stop = mock.Mock()
+        stop.wait.side_effect = [False, True]      # one scheduled run, then stop
+        runs = []
+        state = {'last_slow_run_slot': 900}
+        with mock.patch.object(daemon.time, 'time', side_effect=[1221, 1221, 1221, 1501, 1501, 1501]), \
+             mock.patch.object(daemon.utils, 'getState', side_effect=lambda k, d=None: state.get(k, d)), \
+             mock.patch.object(daemon.utils, 'setState', side_effect=state.__setitem__), \
+             mock.patch.object(daemon, 'runSlowJob', side_effect=lambda s3, p, now: runs.append(now)), \
+             mock.patch('builtins.print'):
+            daemon.slowLoop(None, None, stop)
+        self.assertEqual([int(n.timestamp()) for n in runs], [1201, 1501])
+        self.assertEqual(state['last_slow_run_slot'], 1500)
+
+    def test_no_catch_up_when_the_slot_already_ran(self):
+        stop = mock.Mock()
+        stop.wait.return_value = True
+        with mock.patch.object(daemon.time, 'time', return_value=1221), \
+             mock.patch.object(daemon.utils, 'getState', return_value=1200), \
+             mock.patch.object(daemon, 'runSlowJob') as run:
+            daemon.slowLoop(None, None, stop)
+        run.assert_not_called()
+
     def test_slow_job_passes_shared_client_and_publisher(self):
         s3, publish = object(), object()
         with mock.patch.object(daemon.upload_graphs, 'process') as process, \
