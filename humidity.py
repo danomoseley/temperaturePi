@@ -10,6 +10,13 @@ from utils import sendAlert, alertsConfigured, getExceptionInfo
 DIR = os.path.dirname(os.path.realpath(__file__))
 
 HUMIDITY_READINGS = 3
+# A DHT22 misses a read now and then (Red Camp: ~9 runs a day, almost always one at a time, and the
+# next run fills the chart gap). Alert only after this many failed runs in a row (15 minutes), then
+# every alert_repeat_hours while it lasts, and once when it reads again.
+ALERT_AFTER_FAILED_RUNS = 3
+
+failed_runs = 0          # consecutive failed runs (the daemon calls process() every 5 minutes)
+alert_sent_at = None     # when the current outage was last alerted; None = no alert out
 
 def readHumiditySensors():
     errors = []
@@ -64,12 +71,28 @@ def process():
     except Exception as e:
         errors.append(getExceptionInfo(e))
 
-    if len(errors):
-        if alertsConfigured():
-            sendAlert(errors)
+    if errors:
         print('\n'.join(errors))
-
+    updateAlert(errors)
     return data
+
+def updateAlert(errors):
+    """Alert after ALERT_AFTER_FAILED_RUNS failed runs in a row; a failed send is retried next run."""
+    global failed_runs, alert_sent_at
+    if not errors:
+        if alert_sent_at is not None and (not alertsConfigured() or
+                sendAlert(['Humidity sensors reading again'], priority='default')):
+            alert_sent_at = None
+        failed_runs = 0
+        return
+    failed_runs += 1
+    if failed_runs < ALERT_AFTER_FAILED_RUNS or not alertsConfigured():
+        return
+    repeat_seconds = config.get('alert_repeat_hours', 4) * 3600
+    if alert_sent_at is None or time.time() - alert_sent_at >= repeat_seconds:
+        lines = ['Humidity failing for %d runs in a row' % failed_runs] + errors
+        if sendAlert(lines):
+            alert_sent_at = time.time()
 
 if __name__ == "__main__":
     process()

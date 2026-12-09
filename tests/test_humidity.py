@@ -52,5 +52,62 @@ class HumidityMedianTest(unittest.TestCase):
         self.assertIn('sudo pigpiod -l -s 10', calls)
 
 
+class HumidityAlertTest(unittest.TestCase):
+    def setUp(self):
+        support.reset_config(humidity_sensors={14: {'name': 'Living Room', 'ds_name': 'living_room', 'rrd_order': 1}},
+                             ntfy={'url': 'https://ntfy.example/topic'})
+        humidity.failed_runs, humidity.alert_sent_at = 0, None
+        p = mock.patch.object(humidity, 'sendAlert', return_value=True)
+        self.send = p.start()
+        self.addCleanup(p.stop)
+
+    def run_with(self, ok, now=1000.0):
+        result = ({'living_room': 40.0}, []) if ok else ({}, ['5 failed attempts at reading humidity on pin 14'])
+        with mock.patch.object(humidity, 'readHumiditySensors', return_value=result), \
+             mock.patch('time.time', return_value=now):
+            humidity.process()
+
+    def test_single_misses_never_alert(self):
+        for ok in [False, True, False, False, True, False, True]:
+            self.run_with(ok)
+        self.send.assert_not_called()
+
+    def test_third_failed_run_alerts_once_then_recovery(self):
+        for _ in range(5):
+            self.run_with(False)
+        self.assertEqual(self.send.call_count, 1)
+        self.assertIn('3 runs in a row', self.send.call_args[0][0][0])
+        self.run_with(True)
+        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual(self.send.call_args, mock.call(['Humidity sensors reading again'], priority='default'))
+        self.run_with(True)
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_repeats_after_alert_repeat_hours(self):
+        for i in range(3):
+            self.run_with(False, now=1000.0 + i * 300)
+        self.run_with(False, now=1000.0 + 3 * 3600)
+        self.assertEqual(self.send.call_count, 1)
+        self.run_with(False, now=1600.0 + 4 * 3600)
+        self.assertEqual(self.send.call_count, 2)
+
+    def test_failed_send_is_retried_next_run(self):
+        self.send.return_value = False
+        for _ in range(3):
+            self.run_with(False)
+        self.send.return_value = True
+        self.run_with(False)
+        self.assertEqual(self.send.call_count, 2)
+        self.assertIsNotNone(humidity.alert_sent_at)
+
+    def test_no_alert_settings_only_logs(self):
+        cfg = support.reset_config(humidity_sensors={})
+        cfg.pop('gmail', None)
+        cfg.pop('ntfy', None)
+        for _ in range(4):
+            self.run_with(False)
+        self.send.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
