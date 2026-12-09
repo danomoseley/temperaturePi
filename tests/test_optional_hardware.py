@@ -74,13 +74,14 @@ class GraphsWithFewSensorsTest(unittest.TestCase):
             support.TEST_CONFIG.pop(key, None)
         for sensor in support.TEST_CONFIG['temp_sensors'].values():
             sensor.setdefault('color', '#123456')   # real configs give every graphed sensor a color
-        ok = (0, '')
+        ok = mock.Mock(returncode=0, stdout='12/09/26 12:00 PM', stderr='')
         with mock.patch('os.path.isfile', side_effect=lambda p: p.endswith('temp.rrd')), \
-             mock.patch('os.path.exists', return_value=True), mock.patch('os.listdir', return_value=[]), \
-             mock.patch.object(graphs, 'getstatusoutput', return_value=ok) as run:
+             mock.patch('os.makedirs'), mock.patch('os.listdir', return_value=[]), \
+             mock.patch.object(graphs.subprocess, 'run', return_value=ok) as run, mock.patch('builtins.print'):
             graphs.createGraphs(daily=True)
-        self.assertTrue(run.called)
-        self.assertTrue(all('temp.rrd' in c[0][0] for c in run.call_args_list))
+        graph_calls = [c[0][0] for c in run.call_args_list if c[0][0][0] == 'rrdtool']
+        self.assertTrue(graph_calls)
+        self.assertTrue(all('temp.rrd' in ' '.join(c) for c in graph_calls))
 
 
 if __name__ == '__main__':

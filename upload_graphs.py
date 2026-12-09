@@ -13,11 +13,6 @@ import humidity
 import radon
 import graphs
 import export_data
-import utils
-try:   # Pillow draws the PNGs; without it (not installed yet) graphs.py draws them with rrdtool
-    import pngchart
-except ImportError:
-    pngchart = None
 
 import boto3
 
@@ -42,68 +37,8 @@ def graphSchedule(start_time):
     yearly = start_time.hour == YEARLY_GRAPH_HOUR and 10 <= minute < 15
     return weekly, monthly, yearly
 
-def footerExtra():
-    """Notes after the time on the daily temperature PNG, as graphs.py added them."""
-    extra = ''
-    if utils.getState("thermostat_away", False):
-        extra += ' | AWAY'
-    if utils.getState("thermostat_out", False):
-        extra += ' | OUT'
-    if config.get("daily_basement_heat_cost", False):
-        minutes = temperature.getCurrentDailyHeatingMinutes(2)
-        extra += ' | $%.2f basement heat' % round((minutes / 60) * 4 * .17758, 2)
-    return extra
-
-def drawPngGraphs(directory, data_files, only):
-    """Draw PNGs with Pillow from this run's exported chart data: each wanted file whose chart and
-    range were exported on this run (daily every run; weekly/monthly/yearly on their schedule).
-    only=None means every chart in every exported range. Returns (drawn filenames, errors)."""
-    os.makedirs(directory, exist_ok=True)
-    wanted = []
-    if only is None:
-        for name, chart in data_files.items():
-            if name != 'charts.json':
-                part = {v: k for k, v in pngchart.RANGE_FILES.items()}[chart['range']]
-                wanted += ['%s_%s.png' % (chart['id'], part), '%s_%s_mobile.png' % (chart['id'], part)]
-    else:
-        wanted = sorted(only)
-    drawn, errors = [], []
-    for filename in wanted:
-        parsed = pngchart.parseFilename(filename)
-        if parsed is None:
-            errors.append('png_graphs: %s is not a graph filename' % filename)
-            continue
-        chart_id, range_name, mobile = parsed
-        chart = data_files.get('%s_%s.json' % (chart_id, range_name))
-        if chart is None:
-            continue    # that range isn't exported on this run, or the site has no such chart
-        title = pngchart.graphTitle(chart_id, chart['title'], range_name, config.get('site_display_name'))
-        extra = footerExtra() if (chart_id, range_name) == ('temp', 'day') else ''
-        try:
-            pngchart.render(chart, os.path.join(directory, filename), mobile=mobile, title=title,
-                            footer_extra=extra)
-            drawn.append(filename)
-        except Exception as e:
-            errors.append('%s: %s' % (filename, utils.getExceptionInfo(e)))
-    return drawn, errors
-
-def uploadDrawnPngs(s3, directory, s3_bucket, filenames):
-    expires = roundDownDatetime(datetime.utcnow() + timedelta(minutes=5))
-    expires_1_hour = roundDownDatetime(datetime.utcnow() + timedelta(hours=1))
-    expires_15_minutes = roundDownDatetime(datetime.utcnow() + timedelta(minutes=15))
-    for file in filenames:
-        if 'radon' in file:
-            upload_expires = expires_1_hour
-        elif 'daily' in file:
-            upload_expires = expires
-        else:
-            upload_expires = expires_15_minutes
-        s3.upload_file(os.path.join(directory, file), s3_bucket, f"{export_data.s3Prefix()}latest_graphs/{file}",
-                       ExtraArgs={'Expires': upload_expires, 'ContentType': 'image/png'})
-
 def uploadPngGraphs(s3, DIR, s3_bucket, start_time, process_radon_sensors, create_weekly,
                     create_monthly, create_yearly, create_radon_extras, only):
-    """The rrdtool way (graphs.py), used when Pillow isn't installed."""
     graphs.createGraphs(daily=True, radon=process_radon_sensors, only=only)
 
     expires = roundDownDatetime(datetime.utcnow() + timedelta(minutes=5))
@@ -234,19 +169,7 @@ def process(create_weekly=None, create_monthly=None, create_yearly=None, process
     # PNG graphs: True = all (default), False = none, or a list of filenames to keep drawing,
     # e.g. ['temp_daily.png'] for a phone widget.
     png_graphs = config.get('png_graphs', True)
-    if png_graphs and pngchart is not None:
-        only = None if png_graphs is True else set(png_graphs)
-        tic = time.perf_counter()
-        directory = os.path.join(DIR, 'latest_graphs')
-        drawn, png_errors = drawPngGraphs(directory, data_files, only)
-        errors.extend(png_errors)
-        try:
-            uploadDrawnPngs(s3, directory, s3_bucket, drawn)
-        except Exception as e:
-            errors.append('PNG upload failed: %s' % e)
-        toc = time.perf_counter()
-        print(f"PNG graphs ({len(drawn)}) drawn and uploaded in {toc - tic:0.4f} seconds")
-    elif png_graphs:
+    if png_graphs:
         only = None if png_graphs is True else set(png_graphs)
         uploadPngGraphs(s3, DIR, s3_bucket, start_time, process_radon_sensors, create_weekly,
                         create_monthly, create_yearly, create_radon_extras, only)

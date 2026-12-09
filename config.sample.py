@@ -249,8 +249,6 @@ config = {
     # Folder in the bucket when several sites share one, e.g. 'quest/'. Default: bucket root.
     's3_prefix': '',
     # PNG graphs: True = all (default), False = none, or a list to keep, e.g. for a phone widget.
-    # Names are <chart>_<daily|weekly|monthly|yearly>[_mobile].png. Drawn by pngchart.py with Pillow
-    # (pip install Pillow) from the same data as the page; without Pillow, rrdtool draws them.
     # The page from deploy_site.py draws its charts in the browser from data/*.json instead.
     'png_graphs': ['temp_daily.png', 'temp_daily_mobile.png'],
     # Charts this site shows from another site's data instead of reading the sensors itself, as

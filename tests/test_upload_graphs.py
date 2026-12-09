@@ -9,9 +9,8 @@ from unittest import mock
 from tests import support
 
 
-def import_upload_graphs(pillow=False):
-    """Import upload_graphs with its sensor, graph and AWS modules stubbed out. pillow=False tests the
-    rrdtool fallback (graphs.py), as on a Pi without Pillow; True keeps the real pngchart."""
+def import_upload_graphs():
+    """Import upload_graphs with its sensor, graph and AWS modules stubbed out."""
     stubs = {name: mock.MagicMock() for name in
              ['temperature', 'lake_temp', 'pressure', 'humidity', 'radon', 'graphs', 'boto3', 'export_data']}
     stubs['export_data'].exportData.return_value = ({}, [])
@@ -21,8 +20,6 @@ def import_upload_graphs(pillow=False):
     patcher.start()
     sys.modules.pop('upload_graphs', None)
     import upload_graphs
-    if not pillow:
-        upload_graphs.pngchart = None
     return upload_graphs, stubs, patcher
 
 
