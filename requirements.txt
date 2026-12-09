@@ -1,3 +1,5 @@
 # Every site. Sensor- and feature-specific packages are in requirements-optional.txt.
 boto3
-Pillow>=8   # PNG graphs (png_graphs); Python 3.7 gets 9.5, the last release for it
+Pillow==9.5.0   # PNG graphs (png_graphs). 9.5 is the last for Python 3.7 and has piwheels wheels for the
+                # Pi 1 (armv6); newer versions compile from source there and fail. Buster also needs
+                # apt install libopenjp2-7 libtiff5.
