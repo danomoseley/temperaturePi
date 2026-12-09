@@ -8,6 +8,7 @@ import humidity
 class HumidityMedianTest(unittest.TestCase):
     def setUp(self):
         support.reset_config(humidity_sensors={14: {'name': 'Living Room', 'ds_name': 'living_room', 'rrd_order': 1}})
+        self.db = support.fresh_db()
         p = mock.patch('time.sleep')
         p.start()
         self.addCleanup(p.stop)
@@ -33,6 +34,12 @@ class HumidityMedianTest(unittest.TestCase):
         self.assertEqual(data, {'living_room': 43.8})
         self.assertEqual(sum('DHTXXD' in c for c in commands), 3)
         self.assertTrue(any(c.endswith('humidity.rrd N:43.8') for c in commands))
+
+    def test_reading_is_also_stored_in_the_database(self):
+        self.read(['0 19.1 43.6', '0 19.1 43.7', '0 19.1 43.8'])
+        rows = self.db.execute('SELECT s.serial_code, s.name, r.value FROM sensor_readings r '
+                               'JOIN sensors s ON s.id = r.sensor_id').fetchall()
+        self.assertEqual(rows, [('humidity-living_room', 'Living Room Humidity', 43.7)])
 
     def test_failed_reads_are_retried(self):
         data, errors, _ = self.read(['2', '0 19.1 40.0', '1', '0 19.1 41.0', '0 19.1 42.0'])

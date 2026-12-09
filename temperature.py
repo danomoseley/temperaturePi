@@ -82,13 +82,15 @@ def getSensorBySerialCode(serial_code):
         'name': row[2]
     }
 
-def addTemp(serial_code, value):
+def addTemp(serial_code, value, name=None):
+    """Store one reading. Any sensor kind (humidity, pressure, ...) uses this too, passing name for
+    a sensor that isn't in temp_sensors."""
     sensor = getSensorBySerialCode(serial_code)
     if sensor is None:
         # A sensor that was added to config.py after the database was created.
         with dbWrite() as cur:
             cur.execute('INSERT INTO sensors (serial_code, name) VALUES (?, ?)',
-                            (serial_code, config['temp_sensors'][serial_code]['name']))
+                            (serial_code, name or config['temp_sensors'][serial_code]['name']))
         sensor = getSensorBySerialCode(serial_code)
     with dbWrite() as cur:
         cur.execute('INSERT INTO sensor_readings (sensor_id, value) VALUES (?, ?)',

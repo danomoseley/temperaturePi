@@ -1,2 +1,3 @@
 # Every site. Sensor- and feature-specific packages are in requirements-optional.txt.
 boto3
+Pillow>=8   # PNG graphs (png_graphs); Python 3.7 gets 9.5, the last release for it

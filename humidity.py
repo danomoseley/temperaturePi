@@ -6,6 +6,7 @@ import time
 from config import config
 from subprocess import getstatusoutput
 from utils import sendAlert, alertsConfigured, getExceptionInfo
+import temperature
 
 DIR = os.path.dirname(os.path.realpath(__file__))
 
@@ -44,6 +45,11 @@ def readHumiditySensors():
                     humidity = statistics.median(readings)
                     sensor_readings[sensor['rrd_order']] = humidity
                     data[sensor['ds_name']] = humidity
+                    try:   # also in sensor_values.db, so the database has every reading (Dec 2026)
+                        temperature.addTemp('humidity-%s' % sensor['ds_name'], humidity,
+                                            name='%s Humidity' % sensor['name'])
+                    except Exception as e:
+                        errors.append('Saving humidity to the database failed: %s' % e)
                     break
             else:
                 failed_attempts += 1
